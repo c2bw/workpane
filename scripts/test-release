@@ -17,7 +17,8 @@ cp test/fixtures/release.compose.yaml "$project/compose.override.yaml"
 mkdir -p "$project/projects/local notebook" "$project/ssh/dev" "$project/public"
 chmod 755 "$project/projects" "$project/projects/local notebook" "$project/ssh" "$project/ssh/dev" "$project/public"
 mkdir "$project/projects/local repository"
-git -C "$project/projects/local repository" init -q -b main
+# Keep new Git object directories removable by the runner when the container uses a different UID.
+git -C "$project/projects/local repository" init -q -b main --shared=0666
 printf "initial local text\n" > "$project/projects/local repository/notes.txt"
 git -C "$project/projects/local repository" add -- notes.txt
 git -C "$project/projects/local repository" -c user.name="Workpane Fixture" -c user.email=fixture@example.invalid commit -qm "Initial local commit"
