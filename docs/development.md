@@ -44,9 +44,9 @@ If you already have Chrome or Chromium, set `WORKPANE_TEST_CHROME` to its execut
 
 ## Publish container images
 
-[GitHub Actions](../.github/workflows/ci.yml) runs verification on native Linux AMD64 and ARM64 runners. A pushed release tag such as `v0.1.0` publishes the images tested by those jobs to `ghcr.io/<owner>/<repo>`. Each release gets a multi-platform version tag. The most recently published stable release also gets `latest`. A tag such as `v0.1.0-rc.1` publishes its version and architecture-specific tags.
+[GitHub Actions](../.github/workflows/ci.yml) runs verification on native Linux AMD64 and ARM64 runners. Pushes to `main` publish the tested images to `ghcr.io/<owner>/<repo>` under `sha-<full commit SHA>` and update `latest` after both architectures pass. A pushed release tag such as `v0.1.0` publishes the corresponding versioned image. Stable release tags also update `latest`. A prerelease tag such as `v0.1.0-rc.1` publishes its version and architecture-specific tags.
 
-Run CI on `main` before tagging the first release. If you intend an open-source release, choose a project license. After the tag workflow succeeds, set the GHCR package visibility to public if anonymous pulls are intended. Verify both architectures in the manifest and try the pull from a Docker client without GHCR credentials. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+After the first successful publication, set the GHCR package visibility to public if anonymous pulls are intended. Verify both architectures in the manifest and try the pull from a Docker client without GHCR credentials. If you intend an open-source release, choose a project license. [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 
 ```sh
 docker buildx imagetools inspect ghcr.io/c2bw/workpane:v0.1.0
