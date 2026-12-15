@@ -1,6 +1,6 @@
 # Workpane
 
-Workpane is a self-hosted Git workbench and text editor for Linux development hosts. From a browser, review Git changes, browse files, and edit projects on the machine running Workpane or on a host connected over SSH. It is designed for one administrator on a private network.
+Workpane is a self-hosted Git workbench and text editor for Linux development hosts. From a browser, review Git changes, browse files, and edit projects on the machine running Workpane or on a host connected over SSH.
 
 ![Workpane showing Git status and a side-by-side diff](docs/screenshots/git-review.png)
 
