@@ -1,0 +1,15 @@
+Port 2222
+ListenAddress 0.0.0.0
+HostKey /var/lib/workpane-test/host
+AuthorizedKeysFile /fixture/authorized_keys
+StrictModes no
+AllowUsers workpane
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowAgentForwarding no
+AllowTcpForwarding no
+PermitTTY no
+Subsystem sftp internal-sftp
+LogLevel ERROR

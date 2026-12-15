@@ -1,0 +1,439 @@
+defmodule WorkpaneWeb.SourceControl do
+  use WorkpaneWeb, :html
+  import WorkpaneWeb.Icons
+
+  attr :git, :any, required: true
+  attr :snapshot, :map, required: true
+
+  attr :mutation, :any, required: true
+  attr :commit_message, :string, required: true
+
+  def changes(assigns) do
+    ~H"""
+    <section class="panel source-control" aria-label="Source control">
+      <div class="pane-header">
+        <div class="pane-title">
+          <h2>Source control</h2>
+        </div>
+        <button
+          type="button"
+          class="secondary btn-sm"
+          phx-click="refresh-workspace"
+          title="Refresh Git status"
+        >
+          <.icon name="refresh" class="icon" />
+          <span>Refresh</span>
+        </button>
+      </div>
+      <div class="pane-body">
+        <p :if={is_nil(@git)} class="muted empty-hint">Git status is unavailable.</p>
+        <div :if={@git} class="sc-stack">
+          <% ready = @snapshot[:state] == :ready && is_nil(@mutation) %>
+          <div class="branch-bar">
+            <span class="branch-name">
+              <.icon name="branch" class="icon" />
+              <strong>{branch(@git)}</strong>
+            </span>
+            <span :if={@git.upstream} class="upstream-pill" title={@git.upstream}>
+              <span class="upstream-name">{@git.upstream}</span>
+              <span class="upstream-counts">↑{@git.ahead} ↓{@git.behind}</span>
+            </span>
+          </div>
+          <p :if={@snapshot[:state] == :stale} role="status" class="banner banner-warn">
+            Last known status · stale
+          </p>
+          <% autostage? = @git.staged == 0 and (@git.unstaged > 0 or @git.untracked > 0) %>
+          <% push_target =
+            if @git.staged == 0 and @git.unstaged == 0 and @git.untracked == 0 and
+                 @git.conflicted == 0 and @git.state == :attached and @git.ahead > 0,
+               do: upstream_target(@git) %>
+          <.form
+            for={%{}}
+            id="commit-form"
+            phx-submit="commit"
+            phx-change="commit-message"
+            class="commit-box"
+          >
+            <label for="commit-message" class="sr-only">Commit message</label>
+            <textarea
+              id="commit-message"
+              name="message"
+              phx-debounce="500"
+              rows="3"
+              maxlength="16384"
+              placeholder={
+                if autostage?,
+                  do: "Commit message (will stage all changes)…",
+                  else: "Commit message for staged index…"
+              }
+              required
+            >{@commit_message}</textarea>
+            <button
+              :if={push_target}
+              type="button"
+              class="btn-primary btn-block"
+              phx-click="mutate-network"
+              phx-value-operation="push"
+              phx-value-remote={elem(push_target, 0)}
+              phx-value-branch={elem(push_target, 1)}
+              disabled={!ready}
+            >
+              Push ↑{@git.ahead}
+            </button>
+            <button
+              :if={is_nil(push_target)}
+              type="submit"
+              class="btn-primary btn-block"
+              disabled={!ready or (@git.staged == 0 and not autostage?) or @git.conflicted > 0}
+            >
+              {if autostage?, do: "Stage all & commit", else: "Commit current index"}
+            </button>
+          </.form>
+          <div class="sc-sections">
+            <.files title="Staged" side="staged" items={entries(@git, :staged)} ready?={ready} />
+            <.files title="Changes" side="unstaged" items={entries(@git, :unstaged)} ready?={ready} />
+            <.files
+              title="Untracked"
+              side="untracked"
+              items={entries(@git, :untracked)}
+              ready?={ready}
+            />
+            <.files title="Conflicts" side="conflict" items={entries(@git, :conflict)} ready?={false} />
+          </div>
+          <div class="sc-tools">
+            <details id="remote-operations" class="accordion">
+              <summary>Remote operations</summary>
+              <.form for={%{}} id="network-form" phx-submit="mutate-network" class="form-stack">
+                <div class="field">
+                  <label for="network-operation">Operation</label>
+                  <select id="network-operation" name="operation">
+                    <option value="fetch">Fetch</option>
+                    <option value="pull">Pull (fast-forward only)</option>
+                    <option value="push">Push</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="network-remote">Remote</label>
+                  <input id="network-remote" name="remote" value="origin" required maxlength="200" />
+                </div>
+                <div class="field">
+                  <label for="network-branch">Remote branch for pull or push</label>
+                  <input id="network-branch" name="branch" value={@git.branch} maxlength="200" />
+                </div>
+                <button type="submit" class="btn-primary btn-sm" disabled={!ready}>
+                  Run remote operation
+                </button>
+              </.form>
+            </details>
+            <details id="branch-operations" class="accordion">
+              <summary>Branches</summary>
+              <.form for={%{}} id="branch-form" phx-submit="mutate-branch" class="form-stack">
+                <div class="field">
+                  <label for="branch-operation">Operation</label>
+                  <select id="branch-operation" name="operation">
+                    <option value="switch">Switch branch</option>
+                    <option value="create">Create and switch</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="branch-name">Branch name</label>
+                  <input
+                    id="branch-name"
+                    name="branch"
+                    required
+                    maxlength="200"
+                    placeholder="feature/name"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  class="btn-primary btn-sm"
+                  disabled={!ready or @git.entries != []}
+                >
+                  Run branch operation
+                </button>
+              </.form>
+            </details>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="secondary btn-block history-trigger"
+          phx-click="history"
+          disabled={@snapshot[:state] != :ready}
+        >
+          <.icon name="history" class="icon" />
+          <span>Recent history</span>
+        </button>
+      </div>
+    </section>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :side, :string, required: true
+  attr :items, :list, required: true
+  attr :ready?, :boolean, required: true
+
+  defp files(assigns) do
+    ~H"""
+    <section aria-label={@title} class={"sc-group sc-group-#{@side}"}>
+      <div class="sc-group-header">
+        <h3>{@title}</h3>
+        <span class={"count-pill count-#{@side}"}>{length(@items)}</span>
+      </div>
+      <ul :if={@items != []} class="entry-list">
+        <li :for={item <- @items} class="change-row">
+          <button
+            :if={item.supported?}
+            type="button"
+            class="entry change-entry"
+            phx-click="review-file"
+            phx-value-path={item.path}
+            phx-value-side={@side}
+          >
+            <span class="change-path">{format_path(item)}</span>
+            <small class={"git-badge git-badge-#{badge_tone(marker(item, @side), @side)}"}>
+              {marker(item, @side)}
+            </small>
+          </button>
+          <span :if={!item.supported?} class="entry muted">Filename encoding or path unsupported</span>
+          <button
+            :if={item.supported? and @side != "conflict"}
+            type="button"
+            class="secondary change-action"
+            phx-click="mutate-file"
+            phx-value-path={item.path}
+            phx-value-side={@side}
+            disabled={!@ready?}
+            aria-label={"#{if(@side == "staged", do: "Unstage", else: "Stage")} #{item.path}"}
+          >
+            {if @side == "staged", do: "Unstage", else: "Stage"}
+          </button>
+        </li>
+      </ul>
+    </section>
+    """
+  end
+
+  attr :review, :map, required: true
+  attr :mode, :atom, required: true
+  attr :stale?, :boolean, required: true
+
+  def diff(assigns) do
+    ~H"""
+    <section class="panel diff-panel" aria-label="Diff">
+      <div class="pane-header diff-header">
+        <div class="diff-title-group">
+          <.icon name="file" class="icon muted" />
+          <h2 class="mono-title">{@review.title}</h2>
+          <span :if={@review[:diff] && @review.diff.lines != []} class="diff-stat">
+            <span class="stat-add">+{@review.diff.additions}</span>
+            <span class="stat-sep">/</span>
+            <span class="stat-del">−{@review.diff.deletions}</span>
+          </span>
+        </div>
+        <div class="actions">
+          <div class="segmented" role="group" aria-label="Diff view mode">
+            <button
+              type="button"
+              class="secondary btn-sm"
+              phx-click="diff-mode"
+              phx-value-mode="unified"
+              aria-pressed={@mode == :unified}
+            >Unified</button>
+            <button
+              type="button"
+              class="secondary btn-sm"
+              phx-click="diff-mode"
+              phx-value-mode="split"
+              aria-pressed={@mode == :split}
+            >Side by side</button>
+          </div>
+          <button
+            :if={@review.kind == :file}
+            type="button"
+            class="secondary btn-sm"
+            phx-click="edit-review"
+          >
+            <.icon name="edit" class="icon" />
+            <span>Edit file</span>
+          </button>
+          <button type="button" class="secondary btn-sm" phx-click="close-review">
+            <.icon name="close" class="icon" />
+            <span>Close diff</span>
+          </button>
+        </div>
+      </div>
+      <div class="diff-body">
+        <p :if={@stale?} role="status" class="banner banner-warn">Diff may be stale.</p>
+        <p :if={@review.status == :loading} role="status" class="banner banner-info">Loading diff…</p>
+        <p :if={@review.status == :error} role="status" class="banner banner-error">
+          This diff could not be loaded.
+        </p>
+        <div :if={@review[:diff]} class="diff-content">
+          <% diff = @review.diff %>
+          <p :if={diff.state == :too_large} class="banner banner-warn">
+            Diff exceeds the display limit.
+          </p>
+          <p :if={diff.state == :binary} class="banner banner-info">
+            Binary content · Git metadata only
+          </p>
+          <p :if={diff.state == :encoding} class="banner banner-warn">
+            Diff contains text outside UTF-8.
+          </p>
+          <p :if={diff.state == :text && diff.lines == []} class="empty-hint muted">
+            No changes to display.
+          </p>
+          <div :if={diff.lines != []} class="diff-scroll" tabindex="0">
+            <div :if={@mode == :unified} class="diff-lines">
+              <div :for={line <- diff.lines} class={"diff-line diff-#{line.kind}"}>
+                <span class="line-number">{line.before}</span>
+                <span class="line-number">{line.after}</span>
+                <code>{prefix(line.kind)}{line.text}</code>
+              </div>
+            </div>
+            <div :if={@mode == :split} class="diff-lines split">
+              <div :for={{before, after_line} <- split_rows(diff.lines)} class="diff-pair">
+                <div :if={before && before.kind == :meta} class="diff-line diff-meta wide">
+                  <code>{before.text}</code>
+                </div>
+                <div
+                  :if={!before || before.kind != :meta}
+                  class={"diff-line diff-#{before && before.kind}"}
+                >
+                  <span class="line-number">{before && before.before}</span><code>{before &&
+                    before.text}</code>
+                </div>
+                <div
+                  :if={!before || before.kind != :meta}
+                  class={"diff-line diff-#{after_line && after_line.kind}"}
+                >
+                  <span class="line-number">{after_line && after_line.after}</span><code>{after_line &&
+                    after_line.text}</code>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  attr :history, :map, required: true
+
+  def history(assigns) do
+    ~H"""
+    <section class="panel history-panel" aria-label="Recent history">
+      <div class="pane-header">
+        <div class="pane-title">
+          <.icon name="history" class="icon muted" />
+          <h2>Recent commits</h2>
+        </div>
+        <button type="button" class="secondary btn-sm" phx-click="close-history">
+          <.icon name="close" class="icon" />
+          <span>Close history</span>
+        </button>
+      </div>
+      <div class="pane-body">
+        <p :if={@history.status == :loading} class="banner banner-info">Loading history…</p>
+        <p :if={@history.status == :error} class="banner banner-error">
+          History could not be loaded.
+        </p>
+        <p :if={@history.status == :ready && @history.items == []} class="empty-hint muted">
+          No commits on this page.
+        </p>
+        <ul :if={@history.items != []} class="entry-list commit-list">
+          <li :for={commit <- @history.items} class="commit-item">
+            <button
+              type="button"
+              class="entry commit-entry"
+              phx-click="review-commit"
+              phx-value-oid={commit.oid}
+            >
+              <span class="commit-subject">{commit.subject}</span>
+              <span class="commit-meta muted">
+                <code class="commit-oid">{String.slice(commit.oid, 0, 8)}</code>
+                <span>{commit.author}</span>
+                <span>{commit.date}</span>
+              </span>
+            </button>
+          </li>
+        </ul>
+        <div class="actions history-pager">
+          <button
+            type="button"
+            class="secondary btn-sm"
+            phx-click="history-previous"
+            disabled={@history.offset == 0}
+          >Newer</button>
+          <button
+            type="button"
+            class="secondary btn-sm"
+            phx-click="history-next"
+            disabled={length(@history.items) < 25}
+          >Older</button>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  def entries(git, :staged),
+    do: Enum.filter(git.entries, &(&1.kind not in [:untracked, :conflict] and &1.index != "."))
+
+  def entries(git, :unstaged),
+    do: Enum.filter(git.entries, &(&1.kind not in [:untracked, :conflict] and &1.worktree != "."))
+
+  def entries(git, :untracked), do: Enum.filter(git.entries, &(&1.kind == :untracked))
+  def entries(git, :conflict), do: Enum.filter(git.entries, &(&1.kind == :conflict))
+
+  def branch(%{state: :unborn, branch: branch}), do: "#{branch} (unborn)"
+  def branch(%{state: :detached, head: head}), do: "Detached at #{String.slice(head, 0, 8)}"
+  def branch(%{branch: branch}), do: branch
+
+  defp upstream_target(%{upstream: upstream}) when is_binary(upstream) do
+    case String.split(upstream, "/", parts: 2) do
+      [remote, branch] when remote != "" and branch != "" -> {remote, branch}
+      _ -> nil
+    end
+  end
+
+  defp upstream_target(_), do: nil
+
+  defp format_path(%{original_path: nil, path: path}), do: path
+  defp format_path(%{original_path: original, path: path}), do: "#{original} → #{path}"
+  defp marker(item, "staged"), do: item.index
+  defp marker(item, _), do: item.worktree
+
+  defp badge_tone(_, "conflict"), do: "conflict"
+  defp badge_tone("?", _), do: "untracked"
+  defp badge_tone("A", _), do: "add"
+  defp badge_tone("D", _), do: "del"
+  defp badge_tone("R", _), do: "rename"
+  defp badge_tone(_, "staged"), do: "add"
+  defp badge_tone(_, _), do: "mod"
+  defp prefix(:add), do: "+"
+  defp prefix(:delete), do: "-"
+  defp prefix(:context), do: " "
+  defp prefix(_), do: ""
+
+  defp split_rows(lines) do
+    lines
+    |> Enum.chunk_by(&(&1.kind in [:add, :delete]))
+    |> Enum.flat_map(fn
+      [%{kind: kind} | _] = rows when kind in [:add, :delete] ->
+        {before, after_rows} = Enum.split_with(rows, &(&1.kind == :delete))
+        pair(before, after_rows)
+
+      rows ->
+        Enum.map(rows, &{&1, &1})
+    end)
+  end
+
+  defp pair([], []), do: []
+  defp pair([left | before], [right | after_rows]), do: [{left, right} | pair(before, after_rows)]
+  defp pair([], remaining), do: Enum.map(remaining, &{nil, &1})
+  defp pair(remaining, []), do: Enum.map(remaining, &{&1, nil})
+end

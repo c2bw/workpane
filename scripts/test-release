@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+project="$(mktemp -d)"
+cleanup() {
+  local exit_code=$?
+  if (( exit_code != 0 )); then (cd "$project" && docker compose logs --no-color >&2) || true; fi
+  (cd "$project" && docker compose down -v) || true
+  if [[ -n "${COMPOSE_PROJECT_NAME:-}" ]]; then docker volume rm -f "${COMPOSE_PROJECT_NAME}_backup_restore" >/dev/null 2>&1 || true; fi
+  rm -rf -- "$project"
+}
+trap cleanup EXIT
+
+mkdir "$project/scripts"
+cp compose.yaml "$project/"
+cp test/fixtures/release.compose.yaml "$project/compose.override.yaml"
+mkdir -p "$project/projects/local notebook" "$project/ssh/dev" "$project/public"
+chmod 755 "$project/projects" "$project/projects/local notebook" "$project/ssh" "$project/ssh/dev" "$project/public"
+mkdir "$project/projects/local repository"
+git -C "$project/projects/local repository" init -q -b main
+printf "initial local text\n" > "$project/projects/local repository/notes.txt"
+git -C "$project/projects/local repository" add -- notes.txt
+git -C "$project/projects/local repository" -c user.name="Workpane Fixture" -c user.email=fixture@example.invalid commit -qm "Initial local commit"
+git config --file "$project/gitconfig" --add safe.directory "/projects/local repository"
+git config --file "$project/gitconfig" user.name "Workpane Fixture"
+git config --file "$project/gitconfig" user.email fixture@example.invalid
+chmod -R u+rwX,go+rwX "$project/projects/local repository"
+chmod 644 "$project/gitconfig"
+ssh-keygen -qt ed25519 -N '' -f "$project/ssh/dev/id_ed25519"
+cat "$project/ssh/dev/id_ed25519.pub" > "$project/public/authorized_keys"
+chmod 644 "$project/public/authorized_keys"
+if [[ "$(id -u)" != 1000 ]]; then
+  chmod 644 "$project/ssh/dev/id_ed25519"
+  # The fixture directory is accessible only to the fixture creator.
+fi
+docker build -t workpane:ssh-test test/fixtures/sshd
+cp scripts/bootstrap "$project/scripts/"
+COMPOSE_PROJECT_NAME="workpane-smoke-$(basename "$project" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]')"
+export COMPOSE_PROJECT_NAME
+WORKPANE_PORT="$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close() })')"
+export WORKPANE_PORT
+export WORKPANE_TEST_URL="http://localhost:$WORKPANE_PORT"
+export WORKPANE_TEST_PROJECT="$project"
+WORKPANE_TEST_PASSWORD="$(openssl rand -base64 24)"
+export WORKPANE_TEST_PASSWORD
+
+(
+  cd "$project"
+  printf '%s\n' "$WORKPANE_TEST_PASSWORD" | scripts/bootstrap
+  docker compose up -d --wait --wait-timeout 60
+)
+node assets/test/release.mjs

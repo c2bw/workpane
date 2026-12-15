@@ -1,0 +1,36 @@
+services:
+  workpane:
+    image: ${WORKPANE_IMAGE:-ghcr.io/c2bw/workpane:${WORKPANE_VERSION:-latest}}
+    restart: unless-stopped
+    init: true
+    user: "${WORKPANE_UID:-1000}:${WORKPANE_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    ports:
+      - "127.0.0.1:${WORKPANE_PORT:-4000}:4000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PHX_HOST: "${PHX_HOST:-localhost}"
+      PHX_SCHEME: "${PHX_SCHEME:-http}"
+      PHX_EXTERNAL_PORT: "${PHX_EXTERNAL_PORT:-}"
+      WORKPANE_PORT: "${WORKPANE_PORT:-4000}"
+      PORT: "4000"
+      DATABASE_PATH: /data/workpane.sqlite3
+      SECRET_KEY_BASE: "${SECRET_KEY_BASE:-}"
+      ADMIN_PASSWORD_HASH: "${ADMIN_PASSWORD_HASH:-}"
+    volumes:
+      - workpane_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 2 -H \"Host: $$PHX_HOST\" http://127.0.0.1:4000/healthz >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  workpane_data:

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ -e .env || -L .env ]]; then
+  echo 'An existing .env file already holds the deployment configuration.' >&2
+  exit 1
+fi
+
+if [[ -t 0 ]]; then
+  read -rsp 'Administrator password (at least 16 characters): ' workpane_password
+  printf '\n' >&2
+  read -rsp 'Repeat administrator password: ' workpane_confirmation
+  printf '\n' >&2
+  if [[ "$workpane_password" != "$workpane_confirmation" ]]; then
+    echo 'Passwords differ.' >&2
+    exit 1
+  fi
+else
+  IFS= read -r workpane_password
+fi
+
+umask 077
+workpane_env="$(mktemp .env.XXXXXXXX)"
+trap 'rm -f -- "$workpane_env"' EXIT
+printf '%s\n' "$workpane_password" |
+  docker compose run --rm --no-deps -T -e PHX_SERVER=false workpane \
+    bin/workpane eval 'Workpane.Bootstrap.print_credentials()' > "$workpane_env"
+awk 'NR == 1 && /^SECRET_KEY_BASE=/ { next } NR == 2 && /^ADMIN_PASSWORD_HASH=/ { next } { exit 1 } END { if (NR != 2) exit 1 }' "$workpane_env"
+ln -- "$workpane_env" .env
+printf 'Deployment credentials saved to .env.\n'

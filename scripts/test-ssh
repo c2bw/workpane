@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+fixture="$(mktemp -d)"
+container=''
+agent_pid=''
+cleanup() {
+  local exit_code=$?
+  if [[ -n "$container" ]]; then
+    if (( exit_code != 0 )); then docker logs "$container" >&2 || true; fi
+    docker rm -f "$container" >/dev/null
+  fi
+  if [[ -n "$agent_pid" ]]; then kill "$agent_pid" || true; fi
+  rm -rf -- "$fixture"
+}
+trap cleanup EXIT
+
+mkdir "$fixture/key" "$fixture/public"
+chmod 755 "$fixture" "$fixture/public"
+ssh-keygen -qt ed25519 -N '' -f "$fixture/key/id_ed25519"
+cat "$fixture/key/id_ed25519.pub" > "$fixture/public/authorized_keys"
+ssh-keygen -qt ed25519 -N 'fixture passphrase' -f "$fixture/agent-key"
+cat "$fixture/agent-key.pub" >> "$fixture/public/authorized_keys"
+eval "$(ssh-agent -s -a "$fixture/agent.sock")" >/dev/null
+agent_pid="$SSH_AGENT_PID"
+printf '#!/bin/sh\nprintf "%%s\\n" "fixture passphrase"\n' > "$fixture/askpass"
+chmod 700 "$fixture/askpass"
+SSH_ASKPASS="$fixture/askpass" SSH_ASKPASS_REQUIRE=force ssh-add "$fixture/agent-key" </dev/null >/dev/null
+
+docker build -t workpane:ssh-test test/fixtures/sshd
+WORKPANE_TEST_SSH_PORT="$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close() })')"
+export WORKPANE_TEST_SSH_PORT
+container="$(docker run -d -p "127.0.0.1:$WORKPANE_TEST_SSH_PORT:2222" --mount "type=bind,src=$fixture/public,dst=/fixture,readonly" workpane:ssh-test)"
+export WORKPANE_TEST_SSH_CONTAINER="$container"
+export WORKPANE_TEST_SSH_KEY_DIR="$fixture/key"
+export WORKPANE_TEST_SSH_AGENT="$fixture/agent.sock"
+
+mix test test/integration/ssh_transport_test.exs --include ssh_integration

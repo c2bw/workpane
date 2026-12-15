@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+mkdir -p /var/lib/workpane-test
+if [ ! -f /var/lib/workpane-test/host ]; then
+  ssh-keygen -q -t ed25519 -N '' -f /var/lib/workpane-test/host
+fi
+root="/home/workpane/repo with 'quotes' & more"
+if [ ! -d "$root" ]; then
+  mkdir "$root"
+  mkdir "/home/workpane/plain folder"
+  chown workpane:workpane "/home/workpane/plain folder"
+  git -C "$root" init -q -b main
+  printf 'a\000b\377\r\n' > "$root/-notes ; [é] 'draft' &.bin"
+  git -C "$root" config alias.workpane-output '!head -c 262144 /dev/zero; printf boundary >&2; exit 23'
+  git -C "$root" config alias.workpane-wait '!touch /tmp/workpane-wait; sleep 40'
+  printf "initial remote text\n" > "$root/notes.txt"
+  printf "editor fixture\r\n" > "$root/editor.txt"
+  chmod 750 "$root/editor.txt"
+  git -C "$root" add -- notes.txt editor.txt
+  git -C "$root" -c user.name="Workpane Fixture" -c user.email=fixture@example.invalid commit -qm "Initial remote commit"
+  git -C "$root" config user.name "Workpane Fixture"
+  git -C "$root" config user.email fixture@example.invalid
+  git init -q --bare -b main /home/workpane/upstream.git
+  git -C "$root" remote add origin /home/workpane/upstream.git
+  chown -R workpane:workpane /home/workpane/upstream.git
+  chmod 750 "$root/-notes ; [é] 'draft' &.bin"
+  chown -R workpane:workpane "$root"
+fi
+exec /usr/sbin/sshd -D -e -f /etc/workpane-sshd.conf

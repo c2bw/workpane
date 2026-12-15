@@ -1,0 +1,14 @@
+services:
+  workpane:
+    image: workpane:local
+    environment:
+      LOCAL_ROOTS: /projects
+      SSH_CREDENTIAL_DIR: /ssh
+    volumes:
+      - ./projects:/projects
+      - ./gitconfig:/data/.gitconfig:ro
+      - ./ssh:/ssh:ro
+  sshd:
+    image: workpane:ssh-test
+    volumes:
+      - ./public:/fixture:ro

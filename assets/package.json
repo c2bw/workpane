@@ -1,0 +1,31 @@
+{
+  "name": "workpane-assets",
+  "private": true,
+  "engines": {
+    "node": "22.23.2"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node --check build.mjs && node --check js/app.js && node --check js/editor.js && node --check js/markdown.js && node --check test/release.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "playwright": "1.58.2"
+  },
+  "type": "module",
+  "dependencies": {
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "codemirror": "6.0.2",
+    "markdown-it": "15.0.3"
+  }
+}

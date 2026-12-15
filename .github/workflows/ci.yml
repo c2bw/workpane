@@ -1,0 +1,94 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ERL_FLAGS: "+S 4:4"
+      REBUILD_ERLEXEC: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.0.4'
+          elixir-version: '1.20.2'
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: assets/package-lock.json
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+      - run: npm --prefix assets ci
+      - run: npm --prefix assets run check && npm --prefix assets run build
+      - run: scripts/test-ssh
+      - run: |
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t workpane:local .
+      - run: npx --prefix assets playwright install --with-deps chromium
+      - run: scripts/test-release
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: docker save workpane:local | gzip > "workpane-${{ matrix.architecture }}.tar.gz"
+      - uses: actions/upload-artifact@v6
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: workpane-${{ matrix.architecture }}
+          path: workpane-${{ matrix.architecture }}.tar.gz
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: workpane-*
+          merge-multiple: true
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested images and multi-platform manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="$GITHUB_REF_NAME"
+          if docker buildx imagetools inspect "$image:$version" >/dev/null 2>&1; then
+            echo "Version tag already exists: $image:$version" >&2
+            exit 1
+          fi
+          for architecture in amd64 arm64; do
+            docker load -i "workpane-$architecture.tar.gz"
+            test "$(docker image inspect workpane:local --format '{{.Architecture}}')" = "$architecture"
+            docker tag workpane:local "$image:$version-$architecture"
+            docker push "$image:$version-$architecture"
+          done
+          tags=(-t "$image:$version")
+          if [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            tags+=(-t "$image:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$image:$version-amd64" "$image:$version-arm64"
