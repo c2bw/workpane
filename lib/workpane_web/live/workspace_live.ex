@@ -372,8 +372,12 @@ defmodule WorkpaneWeb.WorkspaceLive do
       socket = assign(socket, :git_status, WorkspaceServer.git_status(id))
 
       socket =
-        if snapshot.state == :ready and not socket.assigns.review_loading? do
-          socket |> restore_review() |> refresh_review()
+        if snapshot.state == :ready do
+          socket = refresh_history(socket)
+
+          if socket.assigns.review_loading?,
+            do: socket,
+            else: socket |> restore_review() |> refresh_review()
         else
           socket
         end
@@ -993,11 +997,31 @@ defmodule WorkpaneWeb.WorkspaceLive do
     end)
   end
 
-  defp load_history(%{assigns: %{active: %{kind: :git} = workspace}} = socket, offset)
+  defp refresh_history(
+         %{
+           assigns: %{
+             history: %{status: status, head: previous_head, offset: offset, items: items},
+             git_status: %{head: head}
+           }
+         } = socket
+       )
+       when status != :loading and (head != previous_head or status == :error),
+       do: load_history(socket, offset, items)
+
+  defp refresh_history(socket), do: socket
+
+  defp load_history(socket, offset, items \\ [])
+
+  defp load_history(%{assigns: %{active: %{kind: :git} = workspace}} = socket, offset, items)
        when offset in 0..10_000 do
     socket
     |> cancel_async(:history)
-    |> assign(:history, %{status: :loading, items: [], offset: offset})
+    |> assign(:history, %{
+      status: :loading,
+      items: items,
+      offset: offset,
+      head: socket.assigns.git_status && socket.assigns.git_status.head
+    })
     |> start_async(:history, fn ->
       with {:ok, host, generation} <- Workspaces.backend(workspace) do
         current_result(workspace, generation, Git.history(host, workspace.root, offset))
@@ -1005,7 +1029,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
     end)
   end
 
-  defp load_history(socket, _), do: socket
+  defp load_history(socket, _, _), do: socket
 
   defp current_result(workspace, generation, result) do
     case HostConnection.backend(workspace.host_id) do

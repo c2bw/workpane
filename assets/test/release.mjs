@@ -145,6 +145,7 @@ try {
   await restored.locator("#active-workspace").getByText("Ready", { exact: true }).waitFor();
   const review = restored.getByRole("region", { name: "Diff", exact: true });
   const changes = restored.getByRole("region", { name: "Changes", exact: true });
+  const history = restored.getByRole("region", { name: "Recent history", exact: true });
   const remoteRoot = "/home/workpane/repo with 'quotes' & more";
   const writeRemote = (text) => compose("exec", "-T", "-u", "workpane", "sshd", "sh", "-c", 'printf "%s\n" "$1" > "$2"', "fixture", text, remoteRoot + "/notes.txt");
   writeRemote("first external remote change");
@@ -159,11 +160,13 @@ try {
   await screenshot(restored, "git-review");
   compose("exec", "-T", "-u", "workpane", "sshd", "git", "-C", remoteRoot, "add", "--", "notes.txt");
   await restored.getByRole("region", { name: "Staged" }).getByRole("button", { name: /^notes\.txt/ }).waitFor();
+  await restored.getByRole("button", { name: "Recent history" }).click();
+  await history.getByRole("button", { name: /^Initial remote commit/ }).waitFor();
   compose("exec", "-T", "-u", "workpane", "sshd", "git", "-C", remoteRoot, "-c", "user.name=Workpane Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "External remote commit");
+  await history.getByRole("button", { name: /^External remote commit/ }).waitFor();
   compose("exec", "-T", "-u", "workpane", "sshd", "git", "-C", remoteRoot, "switch", "-c", "review-m2");
   await restored.getByRole("region", { name: "Source control", exact: true }).getByText("review-m2", { exact: true }).waitFor();
-  await restored.getByRole("button", { name: "Recent history" }).click();
-  await restored.getByRole("button", { name: "External remote commit" }).click();
+  await history.getByRole("button", { name: /^External remote commit/ }).click();
   await review.getByText("second external remote change", { exact: true }).waitFor();
 
   await restored.locator(".workspace-list").getByRole("button", { name: /local repository/ }).click();
@@ -179,9 +182,12 @@ try {
   await restored.getByRole("button", { name: "Unstage notes.txt", exact: true }).click();
   await restored.getByRole("button", { name: "Stage notes.txt", exact: true }).click();
   await restored.getByRole("button", { name: "Unstage notes.txt", exact: true }).waitFor();
+  await restored.getByRole("button", { name: "Recent history" }).click();
+  await history.getByRole("button", { name: /^Initial local commit/ }).waitFor();
   await restored.getByLabel("Commit message").fill("Browser fixture commit");
   await restored.getByRole("button", { name: "Commit current index" }).click();
   await restored.locator("#git-result").getByText("Commit completed.", { exact: true }).waitFor();
+  await history.getByRole("button", { name: /^Browser fixture commit/ }).waitFor();
   await restored.getByRole("button", { name: "Explorer", exact: true }).click();
   await restored.getByRole("complementary", { name: "File explorer" }).getByRole("button", { name: "notes.txt", exact: true }).click();
   const localEditor = restored.getByRole("textbox", { name: "Editor for notes.txt" });

@@ -337,7 +337,9 @@ defmodule WorkpaneWeb.SourceControl do
         </button>
       </div>
       <div class="pane-body">
-        <p :if={@history.status == :loading} class="banner banner-info">Loading history…</p>
+        <p :if={@history.status == :loading && @history.items == []} class="banner banner-info">
+          Loading history…
+        </p>
         <p :if={@history.status == :error} class="banner banner-error">
           History could not be loaded.
         </p>
