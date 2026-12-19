@@ -7,6 +7,8 @@ defmodule WorkpaneWeb.SourceControl do
 
   attr :mutation, :any, required: true
   attr :commit_message, :string, required: true
+  attr :network_operation, :string, required: true
+  attr :branch_operation, :string, required: true
 
   def changes(assigns) do
     ~H"""
@@ -106,10 +108,16 @@ defmodule WorkpaneWeb.SourceControl do
               <.form for={%{}} id="network-form" phx-submit="mutate-network" class="form-stack">
                 <div class="field">
                   <label for="network-operation">Operation</label>
-                  <select id="network-operation" name="operation">
-                    <option value="fetch">Fetch</option>
-                    <option value="pull">Pull (fast-forward only)</option>
-                    <option value="push">Push</option>
+                  <select
+                    id="network-operation"
+                    name="operation"
+                    phx-change="select-network-operation"
+                  >
+                    <option value="fetch" selected={@network_operation == "fetch"}>Fetch</option>
+                    <option value="pull" selected={@network_operation == "pull"}>
+                      Pull (fast-forward only)
+                    </option>
+                    <option value="push" selected={@network_operation == "push"}>Push</option>
                   </select>
                 </div>
                 <div class="field">
@@ -130,10 +138,18 @@ defmodule WorkpaneWeb.SourceControl do
               <.form for={%{}} id="branch-form" phx-submit="mutate-branch" class="form-stack">
                 <div class="field">
                   <label for="branch-operation">Operation</label>
-                  <select id="branch-operation" name="operation">
-                    <option value="switch">Switch branch</option>
-                    <option value="create">Create and switch</option>
-                    <option value="merge" disabled={@git.state != :attached}>
+                  <select id="branch-operation" name="operation" phx-change="select-branch-operation">
+                    <option value="switch" selected={@branch_operation == "switch"}>
+                      Switch branch
+                    </option>
+                    <option value="create" selected={@branch_operation == "create"}>
+                      Create and switch
+                    </option>
+                    <option
+                      value="merge"
+                      selected={@branch_operation == "merge"}
+                      disabled={@git.state != :attached}
+                    >
                       Merge into current branch
                     </option>
                   </select>
@@ -151,7 +167,10 @@ defmodule WorkpaneWeb.SourceControl do
                 <button
                   type="submit"
                   class="btn-primary btn-sm"
-                  disabled={!ready or @git.entries != []}
+                  disabled={
+                    !ready or @git.entries != [] or
+                      (@branch_operation == "merge" and @git.state != :attached)
+                  }
                 >
                   Run branch operation
                 </button>

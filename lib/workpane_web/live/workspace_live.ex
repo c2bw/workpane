@@ -33,6 +33,8 @@ defmodule WorkpaneWeb.WorkspaceLive do
        history: nil,
        mutation: nil,
        commit_message: "",
+       network_operation: "fetch",
+       branch_operation: "switch",
        git_result: nil,
        panel: :git
      )
@@ -250,6 +252,14 @@ defmodule WorkpaneWeb.WorkspaceLive do
       _ -> {:noreply, socket}
     end
   end
+
+  def handle_event("select-network-operation", %{"operation" => operation}, socket)
+      when operation in ["fetch", "pull", "push"],
+      do: {:noreply, assign(socket, :network_operation, operation)}
+
+  def handle_event("select-branch-operation", %{"operation" => operation}, socket)
+      when operation in ["switch", "create", "merge"],
+      do: {:noreply, assign(socket, :branch_operation, operation)}
 
   def handle_event("mutate-network", %{"operation" => "fetch", "remote" => remote}, socket),
     do: {:noreply, mutate(socket, {:fetch, remote})}
@@ -760,6 +770,8 @@ defmodule WorkpaneWeb.WorkspaceLive do
                 snapshot={Map.get(@snapshots, @active.id, %{})}
                 mutation={@mutation}
                 commit_message={@commit_message}
+                network_operation={@network_operation}
+                branch_operation={@branch_operation}
               />
               <div class="review-stage">
                 <p :if={@mutation} role="status" class="banner banner-info">
@@ -844,7 +856,13 @@ defmodule WorkpaneWeb.WorkspaceLive do
         socket
         |> cancel_async(:review)
         |> cancel_async(:history)
-        |> assign(review: nil, review_loading?: false, history: nil)
+        |> assign(
+          review: nil,
+          review_loading?: false,
+          history: nil,
+          network_operation: "fetch",
+          branch_operation: "switch"
+        )
         |> load_preferences(active)
       else
         socket
