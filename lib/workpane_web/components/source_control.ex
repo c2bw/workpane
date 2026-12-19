@@ -227,7 +227,10 @@ defmodule WorkpaneWeb.SourceControl do
         <div class="diff-title-group">
           <.icon name="file" class="icon muted" />
           <h2 class="mono-title">{@review.title}</h2>
-          <span :if={@review[:diff] && @review.diff.lines != []} class="diff-stat">
+          <span
+            :if={@review[:side] != :conflict && @review[:diff] && @review.diff.lines != []}
+            class="diff-stat"
+          >
             <span class="stat-add">+{@review.diff.additions}</span>
             <span class="stat-sep">/</span>
             <span class="stat-del">−{@review.diff.deletions}</span>
