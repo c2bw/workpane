@@ -49,42 +49,9 @@ defmodule Workpane.Git do
     end
   end
 
-  def history(host, path, offset \\ 0) when offset in 0..10_000 do
-    args = ["log", "--max-count=25", "--skip=#{offset}", "-z", "--format=%H%x00%an%x00%aI%x00%s"]
-
-    with {:ok, result} <- command(host, path, args, output_limit: 262_144) do
-      case result do
-        %{exit_status: 0, stdout_truncated?: false, stdout: output} ->
-          commits =
-            output
-            |> :binary.split(<<0>>, [:global])
-            |> Enum.drop(-1)
-            |> Enum.chunk_every(4, 4, :discard)
-            |> Enum.map(fn [oid, author, date, subject] ->
-              %{
-                oid: oid,
-                author: safe_label(author),
-                date: safe_label(date),
-                subject: safe_label(subject)
-              }
-            end)
-
-          {:ok, commits}
-
-        %{exit_status: 128, stderr: "fatal: your current branch " <> _} ->
-          {:ok, []}
-
-        %{stdout_truncated?: true} ->
-          Error.result(:too_large)
-
-        _ ->
-          Error.result(:git_failed)
-      end
-    end
-  end
+  def history(host, path, offset \\ 0), do: Workpane.Git.History.recent(host, path, offset)
 
   def valid_oid?(oid), do: is_binary(oid) and oid =~ ~r/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/
-  defp safe_label(bytes), do: if(String.valid?(bytes), do: bytes, else: "(unsupported encoding)")
 
   defp discover_path(host, path, flag) do
     with {:ok, result} <- command(host, path, ["rev-parse", "--path-format=absolute", flag]),

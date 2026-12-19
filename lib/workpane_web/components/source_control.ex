@@ -185,7 +185,7 @@ defmodule WorkpaneWeb.SourceControl do
           disabled={@snapshot[:state] != :ready}
         >
           <.icon name="history" class="icon" />
-          <span>Recent history</span>
+          <span>Branch graph</span>
         </button>
       </div>
     </section>
@@ -347,59 +347,105 @@ defmodule WorkpaneWeb.SourceControl do
   end
 
   attr :history, :map, required: true
+  attr :selected_oid, :string, default: nil
 
   def history(assigns) do
     ~H"""
-    <section class="panel history-panel" aria-label="Recent history">
+    <section class="panel history-panel" aria-label="Branch graph">
       <div class="pane-header">
         <div class="pane-title">
           <.icon name="history" class="icon muted" />
-          <h2>Recent commits</h2>
+          <h2>Branch graph</h2>
         </div>
-        <button type="button" class="secondary btn-sm" phx-click="close-history">
-          <.icon name="close" class="icon" />
-          <span>Close history</span>
-        </button>
+        <div class="actions">
+          <button
+            type="button"
+            class="secondary btn-sm"
+            phx-click="refresh-history"
+            disabled={@history.status == :loading}
+            aria-label="Refresh branch graph"
+            title="Refresh branch graph"
+          >
+            <.icon name="refresh" class="icon" />
+          </button>
+          <button type="button" class="secondary btn-sm" phx-click="close-history">
+            <.icon name="close" class="icon" />
+            <span>Close graph</span>
+          </button>
+        </div>
       </div>
-      <div class="pane-body">
-        <p :if={@history.status == :loading && @history.items == []} class="banner banner-info">
+      <div class="pane-body" aria-busy={to_string(@history.status == :loading)}>
+        <p
+          :if={@history.status == :loading && @history.items == []}
+          role="status"
+          class="banner banner-info"
+        >
           Loading history…
         </p>
-        <p :if={@history.status == :error} class="banner banner-error">
+        <p :if={@history.status == :error} role="status" class="banner banner-error">
           History could not be loaded.
         </p>
         <p :if={@history.status == :ready && @history.items == []} class="empty-hint muted">
           No commits on this page.
         </p>
-        <ul :if={@history.items != []} class="entry-list commit-list">
-          <li :for={commit <- @history.items} class="commit-item">
-            <button
-              type="button"
-              class="entry commit-entry"
-              phx-click="review-commit"
-              phx-value-oid={commit.oid}
-            >
-              <span class="commit-subject">{commit.subject}</span>
-              <span class="commit-meta muted">
-                <code class="commit-oid">{String.slice(commit.oid, 0, 8)}</code>
-                <span>{commit.author}</span>
-                <span>{commit.date}</span>
-              </span>
-            </button>
-          </li>
-        </ul>
-        <div class="actions history-pager">
+        <div :if={@history.items != []} class="history-scroll">
+          <div
+            id={"git-graph-#{@history.offset}"}
+            phx-hook="GitGraph"
+            class="git-graph"
+            data-lanes={@history.lanes}
+          >
+            <ol class="commit-list entry-list">
+              <li
+                :for={commit <- @history.items}
+                id={"graph-commit-#{commit.oid}"}
+                class="commit-item"
+                data-lane={commit.lane}
+                data-incoming={to_string(commit.incoming?)}
+                data-passing={Enum.join(commit.passing, ",")}
+                data-targets={Enum.join(commit.targets, ",")}
+                data-continues={to_string(commit.continues?)}
+                data-merge={to_string(length(commit.parents) > 1)}
+              >
+                <button
+                  type="button"
+                  class="entry commit-entry"
+                  phx-click="review-commit"
+                  phx-value-oid={commit.oid}
+                  aria-pressed={to_string(@selected_oid == commit.oid)}
+                >
+                  <span class="commit-subject">{commit.subject}</span>
+                  <span :if={commit.refs != []} class="commit-refs">
+                    <span :for={{kind, label} <- commit.refs} class={"commit-ref commit-ref-#{kind}"}>
+                      {label}
+                    </span>
+                  </span>
+                  <span class="commit-meta muted">
+                    <span :if={length(commit.parents) > 1} class="sr-only">
+                      Merge commit with {length(commit.parents)} parents.
+                    </span>
+                    <code class="commit-oid" title={commit.oid}>{String.slice(commit.oid, 0, 8)}</code>
+                    <span>{commit.author}</span>
+                    <time datetime={commit.date} title={commit.date}>{String.slice(commit.date, 0, 10)}</time>
+                  </span>
+                </button>
+              </li>
+            </ol>
+            <canvas aria-hidden="true"></canvas>
+          </div>
+        </div>
+        <div :if={@history.offset != 0 || @history.has_older?} class="actions history-pager">
           <button
             type="button"
             class="secondary btn-sm"
             phx-click="history-previous"
-            disabled={@history.offset == 0}
+            disabled={@history.offset == 0 || @history.status == :loading}
           >Newer</button>
           <button
             type="button"
             class="secondary btn-sm"
             phx-click="history-next"
-            disabled={length(@history.items) < 25}
+            disabled={!@history.has_older? || @history.status == :loading}
           >Older</button>
         </div>
       </div>

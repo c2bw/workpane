@@ -6,7 +6,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "check": "node --check build.mjs && node --check js/app.js && node --check js/editor.js && node --check js/markdown.js && node --check test/release.mjs"
+    "check": "node --check build.mjs && node --check js/app.js && node --check js/editor.js && node --check js/git_graph.js && node --check js/markdown.js && node --check test/release.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.1",

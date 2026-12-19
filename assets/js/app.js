@@ -1,6 +1,7 @@
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { EditorAction, EditorIndent, WorkpaneEditor } from "./editor.js";
+import { GitGraph } from "./git_graph.js";
 
 const THEME_KEY = "workpane:theme";
 
@@ -85,7 +86,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']")?.content;
 if (csrfToken && document.querySelector("[data-phx-main]")) {
   const liveSocket = new LiveSocket("/live", Socket, {
     params: { _csrf_token: csrfToken },
-    hooks: { EditorAction, EditorIndent, ThemeToggle, WorkspaceKeys, WorkpaneEditor },
+    hooks: { EditorAction, EditorIndent, GitGraph, ThemeToggle, WorkspaceKeys, WorkpaneEditor },
     dom: {
       onBeforeElUpdated(from, to) {
         if (from.tagName === "DETAILS" && from.id && from.id === to.id) to.open = from.open;

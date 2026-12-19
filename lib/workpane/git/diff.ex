@@ -29,7 +29,10 @@ defmodule Workpane.Git.Diff do
   def commit(host, root, oid) do
     if Git.valid_oid?(oid) do
       with {:ok, result} <-
-             Git.command(host, root, ["show", "--format=" | @flags] ++ [oid, "--"],
+             Git.command(
+               host,
+               root,
+               ["show", "--format=", "--diff-merges=first-parent" | @flags] ++ [oid, "--"],
                output_limit: @budget
              ) do
         interpret(result, [0])

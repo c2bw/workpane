@@ -3,6 +3,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
 
   alias Workpane.{Files, Git, HostConnection, Hosts, Sessions, WorkspaceServer, Workspaces}
   alias Workpane.Backend.{Error, PathScope}
+  alias Workpane.Git.History
   alias WorkpaneWeb.{HostsLive, SourceControl}
   import WorkpaneWeb.Icons
 
@@ -196,11 +197,18 @@ defmodule WorkpaneWeb.WorkspaceLive do
 
   def handle_event("history", _, socket), do: {:noreply, load_history(socket, 0)}
 
-  def handle_event("history-previous", _, %{assigns: %{history: %{offset: offset}}} = socket),
-    do: {:noreply, load_history(socket, max(0, offset - 25))}
+  def handle_event("refresh-history", _, %{assigns: %{history: %{offset: offset}}} = socket),
+    do: {:noreply, load_history(socket, offset)}
 
-  def handle_event("history-next", _, %{assigns: %{history: %{offset: offset}}} = socket),
-    do: {:noreply, load_history(socket, offset + 25)}
+  def handle_event("history-previous", _, %{assigns: %{history: %{offset: offset}}} = socket),
+    do: {:noreply, load_history(socket, max(0, offset - History.page_size()))}
+
+  def handle_event(
+        "history-next",
+        _,
+        %{assigns: %{history: %{offset: offset, has_older?: true}}} = socket
+      ),
+      do: {:noreply, load_history(socket, offset + History.page_size())}
 
   def handle_event("close-history", _, socket),
     do: {:noreply, socket |> cancel_async(:history) |> assign(:history, nil)}
@@ -303,11 +311,13 @@ defmodule WorkpaneWeb.WorkspaceLive do
         do: assign(socket, :commit_message, Sessions.view(id).commit_message),
         else: socket
 
-    {:noreply,
-     assign(socket,
-       mutation: nil,
-       git_result: %{message: mutation_title(operation) <> " completed.", detail: output}
-     )}
+    socket =
+      assign(socket,
+        mutation: nil,
+        git_result: %{message: mutation_title(operation) <> " completed.", detail: output}
+      )
+
+    {:noreply, reload_history(socket, id)}
   end
 
   def handle_async(:mutation, {:ok, {:error, %Error{} = error}}, socket) do
@@ -338,9 +348,9 @@ defmodule WorkpaneWeb.WorkspaceLive do
   def handle_async(:review, _, %{assigns: %{review: review}} = socket) when not is_nil(review),
     do: {:noreply, assign(socket, review: %{review | status: :error}, review_loading?: false)}
 
-  def handle_async(:history, {:ok, {:ok, items}}, %{assigns: %{history: history}} = socket)
+  def handle_async(:history, {:ok, {:ok, page}}, %{assigns: %{history: history}} = socket)
       when not is_nil(history),
-      do: {:noreply, assign(socket, :history, %{history | status: :ready, items: items})}
+      do: {:noreply, assign(socket, :history, %{Map.merge(history, page) | status: :ready})}
 
   def handle_async(:history, _, %{assigns: %{history: history}} = socket)
       when not is_nil(history),
@@ -781,7 +791,11 @@ defmodule WorkpaneWeb.WorkspaceLive do
                   <p>{@git_result.message}</p>
                   <pre :if={is_binary(@git_result.detail) and @git_result.detail != ""}>{@git_result.detail}</pre>
                 </div>
-                <SourceControl.history :if={@history} history={@history} />
+                <SourceControl.history
+                  :if={@history}
+                  history={@history}
+                  selected_oid={if(@review && @review.kind == :commit, do: @review.oid)}
+                />
                 <SourceControl.diff
                   :if={@review}
                   review={@review}
@@ -1021,36 +1035,52 @@ defmodule WorkpaneWeb.WorkspaceLive do
   defp refresh_history(
          %{
            assigns: %{
-             history: %{status: status, head: previous_head, offset: offset, items: items},
-             git_status: %{head: head}
+             history: %{status: status, position: previous_position, offset: offset},
+             git_status: %{head: head, branch: branch}
            }
          } = socket
        )
-       when status != :loading and (head != previous_head or status == :error),
-       do: load_history(socket, offset, items)
+       when status != :loading and ({head, branch} != previous_position or status == :error),
+       do: load_history(socket, offset)
 
   defp refresh_history(socket), do: socket
 
-  defp load_history(socket, offset, items \\ [])
+  defp reload_history(
+         %{assigns: %{active: %{id: id}, history: %{offset: offset}}} = socket,
+         id
+       ),
+       do: load_history(socket, offset)
 
-  defp load_history(%{assigns: %{active: %{kind: :git} = workspace}} = socket, offset, items)
+  defp reload_history(socket, _), do: socket
+
+  defp load_history(%{assigns: %{active: %{kind: :git} = workspace}} = socket, offset)
        when offset in 0..10_000 do
+    page =
+      case socket.assigns.history do
+        %{offset: ^offset} = history -> history
+        _ -> %{items: [], lanes: 0, has_older?: false}
+      end
+
+    git_status = socket.assigns.git_status
+
     socket
     |> cancel_async(:history)
-    |> assign(:history, %{
-      status: :loading,
-      items: items,
-      offset: offset,
-      head: socket.assigns.git_status && socket.assigns.git_status.head
-    })
+    |> assign(
+      :history,
+      Map.merge(page, %{
+        status: :loading,
+        offset: offset,
+        position: git_status && {git_status.head, git_status.branch}
+      })
+    )
     |> start_async(:history, fn ->
       with {:ok, host, generation} <- Workspaces.backend(workspace) do
-        current_result(workspace, generation, Git.history(host, workspace.root, offset))
+        current_result(workspace, generation, History.graph(host, workspace.root, offset))
       end
     end)
   end
 
-  defp load_history(socket, _, _), do: socket
+  defp load_history(socket, _), do: socket
 
   defp current_result(workspace, generation, result) do
     case HostConnection.backend(workspace.host_id) do
