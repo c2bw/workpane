@@ -146,6 +146,9 @@ try {
   const review = restored.getByRole("region", { name: "Diff", exact: true });
   const changes = restored.getByRole("region", { name: "Changes", exact: true });
   const history = restored.getByRole("region", { name: "Branch graph", exact: true });
+  const gitFlow = restored.locator("#git-flow-operations");
+  await gitFlow.locator("summary").click();
+  await gitFlow.getByText("git flow is not installed on this host.", { exact: true }).waitFor();
   const remoteRoot = "/home/workpane/repo with 'quotes' & more";
   const writeRemote = (text) => compose("exec", "-T", "-u", "workpane", "sshd", "sh", "-c", 'printf "%s\n" "$1" > "$2"', "fixture", text, remoteRoot + "/notes.txt");
   writeRemote("first external remote change");

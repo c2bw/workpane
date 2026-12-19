@@ -3,7 +3,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
 
   alias Workpane.{Files, Git, HostConnection, Hosts, Sessions, WorkspaceServer, Workspaces}
   alias Workpane.Backend.{Error, PathScope}
-  alias Workpane.Git.History
+  alias Workpane.Git.{Flow, History}
   alias WorkpaneWeb.{HostsLive, SourceControl}
   import WorkpaneWeb.Icons
 
@@ -36,6 +36,8 @@ defmodule WorkpaneWeb.WorkspaceLive do
        commit_message: "",
        network_operation: "fetch",
        branch_operation: "switch",
+       git_flow_status: :unknown,
+       git_flow_form: %{operation: nil, name: "", tag_mode: "default", retention: "remove"},
        git_result: nil,
        panel: :git
      )
@@ -295,6 +297,48 @@ defmodule WorkpaneWeb.WorkspaceLive do
   def handle_event("mutate-branch", %{"operation" => "merge", "branch" => branch}, socket),
     do: {:noreply, mutate(socket, {:merge, branch})}
 
+  def handle_event("check-git-flow", _, socket), do: {:noreply, check_git_flow(socket)}
+
+  def handle_event(
+        "change-git-flow",
+        %{"operation" => operation, "name" => name} = params,
+        socket
+      )
+      when is_binary(operation) and byte_size(operation) <= 16 and
+             is_binary(name) and byte_size(name) <= 200 do
+    same_operation? = operation == socket.assigns.git_flow_form.operation
+    tag_mode = if same_operation? and params["tag_mode"] == "skip", do: "skip", else: "default"
+    retention = if same_operation? and params["retention"] == "keep", do: "keep", else: "remove"
+
+    {:noreply,
+     assign(socket, :git_flow_form, %{
+       operation: operation,
+       name: name,
+       tag_mode: tag_mode,
+       retention: retention
+     })}
+  end
+
+  def handle_event(
+        "mutate-git-flow",
+        %{"operation" => operation, "name" => name} = params,
+        socket
+      )
+      when is_binary(operation) and byte_size(operation) <= 16 do
+    case String.split(operation, "-", parts: 2) do
+      [action, topic] when action in ~w(start finish) and topic in ~w(feature release hotfix) ->
+        options = %{
+          tag: Map.get(params, "tag_mode", "default"),
+          retention: Map.get(params, "retention", "remove")
+        }
+
+        {:noreply, mutate(socket, {:git_flow, action, topic, name, options})}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event(_, _, socket), do: {:noreply, socket}
 
   @impl true
@@ -321,10 +365,12 @@ defmodule WorkpaneWeb.WorkspaceLive do
   end
 
   def handle_async(:mutation, {:ok, {:error, %Error{} = error}}, socket) do
+    message = mutation_result_message(error, socket.assigns.mutation)
+
     {:noreply,
      assign(socket,
        mutation: nil,
-       git_result: %{message: mutation_error(error.code), detail: error.detail}
+       git_result: %{message: message, detail: error.detail}
      )}
   end
 
@@ -355,6 +401,12 @@ defmodule WorkpaneWeb.WorkspaceLive do
   def handle_async(:history, _, %{assigns: %{history: history}} = socket)
       when not is_nil(history),
       do: {:noreply, assign(socket, :history, %{history | status: :error})}
+
+  def handle_async(:git_flow_status, {:ok, {:ok, status}}, socket),
+    do: {:noreply, assign(socket, :git_flow_status, status)}
+
+  def handle_async(:git_flow_status, _, socket),
+    do: {:noreply, assign(socket, :git_flow_status, :error)}
 
   def handle_async(key, _, socket) when key in [:review, :history], do: {:noreply, socket}
 
@@ -396,7 +448,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
 
       socket =
         if snapshot.state == :ready do
-          socket = refresh_history(socket)
+          socket = socket |> refresh_history() |> maybe_check_git_flow()
 
           if socket.assigns.review_loading?,
             do: socket,
@@ -782,6 +834,8 @@ defmodule WorkpaneWeb.WorkspaceLive do
                 commit_message={@commit_message}
                 network_operation={@network_operation}
                 branch_operation={@branch_operation}
+                git_flow_status={@git_flow_status}
+                git_flow_form={@git_flow_form}
               />
               <div class="review-stage">
                 <p :if={@mutation} role="status" class="banner banner-info">
@@ -870,12 +924,15 @@ defmodule WorkpaneWeb.WorkspaceLive do
         socket
         |> cancel_async(:review)
         |> cancel_async(:history)
+        |> cancel_async(:git_flow_status)
         |> assign(
           review: nil,
           review_loading?: false,
           history: nil,
           network_operation: "fetch",
-          branch_operation: "switch"
+          branch_operation: "switch",
+          git_flow_status: :unknown,
+          git_flow_form: %{operation: nil, name: "", tag_mode: "default", retention: "remove"}
         )
         |> load_preferences(active)
       else
@@ -889,8 +946,34 @@ defmodule WorkpaneWeb.WorkspaceLive do
       git_status: if(active, do: WorkspaceServer.git_status(active.id))
     )
     |> refresh_hosts()
-    |> then(fn socket -> if connected?(socket), do: restore_review(socket), else: socket end)
+    |> then(fn socket ->
+      if connected?(socket),
+        do: socket |> restore_review() |> maybe_check_git_flow(),
+        else: socket
+    end)
   end
+
+  defp maybe_check_git_flow(%{assigns: %{git_flow_status: :unknown}} = socket),
+    do: check_git_flow(socket)
+
+  defp maybe_check_git_flow(socket), do: socket
+
+  defp check_git_flow(%{assigns: %{active: %{kind: :git} = workspace}} = socket) do
+    if socket.assigns.snapshots[workspace.id][:state] == :ready do
+      socket
+      |> cancel_async(:git_flow_status)
+      |> assign(:git_flow_status, :loading)
+      |> start_async(:git_flow_status, fn ->
+        with {:ok, host, generation} <- Workspaces.backend(workspace) do
+          current_result(workspace, generation, Flow.status(host, workspace.root))
+        end
+      end)
+    else
+      socket
+    end
+  end
+
+  defp check_git_flow(socket), do: socket
 
   defp mutate(
          %{assigns: %{active: %{kind: :git} = workspace, git_status: git, mutation: nil}} = socket,
@@ -915,7 +998,22 @@ defmodule WorkpaneWeb.WorkspaceLive do
   defp mutation_title(:unstage), do: "Unstage"
   defp mutation_title(:create_branch), do: "Branch creation"
   defp mutation_title(:switch), do: "Branch switch"
+  defp mutation_title(:git_flow), do: "Git Flow operation"
   defp mutation_title(operation), do: operation |> Atom.to_string() |> String.capitalize()
+
+  defp mutation_result_message(
+         %Error{code: :git_failed, detail: detail},
+         {:git_flow, _, {:git_flow, "finish", topic, _, %{tag: "default"}}}
+       )
+       when topic in ~w(release hotfix) and is_binary(detail) do
+    if detail =~ ~r/\btag\b[^\n]*\balready exists\b/i do
+      "Git Flow found an existing tag. Verify it points to the intended commit before retrying with Skip tag creation."
+    else
+      mutation_error(:git_failed)
+    end
+  end
+
+  defp mutation_result_message(error, _), do: mutation_error(error.code)
 
   defp mutation_error(:conflict),
     do:

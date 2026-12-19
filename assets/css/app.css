@@ -1157,7 +1157,7 @@ button.entry:hover:not(:disabled) {
   border-bottom: 1px solid var(--border);
   color: var(--text-primary);
 }
-.accordion > form {
+.accordion > form, .git-flow-status {
   padding: 10px;
 }
 

@@ -9,6 +9,8 @@ defmodule WorkpaneWeb.SourceControl do
   attr :commit_message, :string, required: true
   attr :network_operation, :string, required: true
   attr :branch_operation, :string, required: true
+  attr :git_flow_status, :any, required: true
+  attr :git_flow_form, :map, required: true
 
   def changes(assigns) do
     ~H"""
@@ -176,6 +178,12 @@ defmodule WorkpaneWeb.SourceControl do
                 </button>
               </.form>
             </details>
+            <.git_flow
+              status={@git_flow_status}
+              form={@git_flow_form}
+              ready?={ready}
+              clean?={@git.entries == [] and @git.state == :attached}
+            />
           </div>
         </div>
         <button
@@ -191,6 +199,96 @@ defmodule WorkpaneWeb.SourceControl do
     </section>
     """
   end
+
+  attr :status, :any, required: true
+  attr :form, :map, required: true
+  attr :ready?, :boolean, required: true
+  attr :clean?, :boolean, required: true
+
+  defp git_flow(assigns) do
+    ~H"""
+    <details id="git-flow-operations" class="accordion">
+      <summary>Git Flow</summary>
+      <%= case @status do %>
+        <% {:ready, _edition, topics} when map_size(topics) > 0 -> %>
+          <% operations =
+            for topic <- ~w(feature release hotfix),
+                Map.has_key?(topics, topic),
+                action <- ~w(start finish) do
+              {"#{String.capitalize(action)} #{topic}", "#{action}-#{topic}"}
+            end %>
+          <% selected = @form.operation || elem(hd(operations), 1) %>
+          <.form
+            for={%{}}
+            id="git-flow-form"
+            phx-change="change-git-flow"
+            phx-submit="mutate-git-flow"
+            class="form-stack"
+          >
+            <div class="field">
+              <label for="git-flow-operation">Operation</label>
+              <select id="git-flow-operation" name="operation">
+                {Phoenix.HTML.Form.options_for_select(operations, selected)}
+              </select>
+            </div>
+            <div class="field">
+              <label for="git-flow-name">Name without branch prefix</label>
+              <input id="git-flow-name" name="name" value={@form.name} required maxlength="200" />
+            </div>
+            <div :if={selected in ~w(finish-release finish-hotfix)} class="field">
+              <label for="git-flow-tag-mode">Tag</label>
+              <select id="git-flow-tag-mode" name="tag_mode">
+                <option value="default" selected={@form.tag_mode == "default"}>
+                  Use repository settings
+                </option>
+                <option value="skip" selected={@form.tag_mode == "skip"}>Skip tag creation</option>
+              </select>
+            </div>
+            <div :if={String.starts_with?(selected, "finish-")} class="field">
+              <label for="git-flow-retention">Local topic branch after finish</label>
+              <select id="git-flow-retention" name="retention">
+                <option value="remove" selected={@form.retention == "remove"}>Remove</option>
+                <option value="keep" selected={@form.retention == "keep"}>Keep</option>
+              </select>
+            </div>
+            <p :if={!@clean?} class="muted">
+              Switch to a branch with a clean worktree to run Git Flow.
+            </p>
+            <button type="submit" class="btn-primary btn-sm" disabled={!@ready? or !@clean?}>
+              Run Git Flow operation
+            </button>
+          </.form>
+        <% status -> %>
+          <div class="git-flow-status form-stack">
+            <p role="status" class="muted">{git_flow_status_text(status)}</p>
+            <button
+              :if={status not in [:unknown, :loading]}
+              type="button"
+              class="secondary btn-sm"
+              phx-click="check-git-flow"
+              disabled={!@ready?}
+            >
+              Recheck Git Flow
+            </button>
+          </div>
+      <% end %>
+    </details>
+    """
+  end
+
+  defp git_flow_status_text(status) when status in [:unknown, :loading], do: "Checking Git Flow…"
+  defp git_flow_status_text(:missing), do: "git flow is not installed on this host."
+
+  defp git_flow_status_text(:unconfigured),
+    do: "Run git flow init in this repository, then recheck."
+
+  defp git_flow_status_text(:unsupported),
+    do: "This Git Flow edition is unsupported. Use AVH or git-flow-next."
+
+  defp git_flow_status_text(:error), do: "Git Flow availability could not be checked."
+
+  defp git_flow_status_text({:ready, _, _}),
+    do: "No feature, release, or hotfix types are configured."
 
   attr :title, :string, required: true
   attr :side, :string, required: true

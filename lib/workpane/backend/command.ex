@@ -8,6 +8,7 @@ defmodule Workpane.Backend.Command do
     {"GIT_ASKPASS", "/bin/false"},
     {"SSH_ASKPASS_REQUIRE", "never"},
     {"GIT_EDITOR", "false"},
+    {"GIT_MERGE_AUTOEDIT", "no"},
     {"GIT_SEQUENCE_EDITOR", "false"},
     {"GIT_LITERAL_PATHSPECS", "1"},
     {"GIT_PAGER", "cat"},

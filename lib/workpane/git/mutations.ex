@@ -2,7 +2,7 @@ defmodule Workpane.Git.Mutations do
   @moduledoc "Validated, noninteractive Git mutations."
 
   alias Workpane.Git
-  alias Workpane.Git.Status
+  alias Workpane.Git.{Flow, Status}
   alias Workpane.Backend.{Error, PathScope}
 
   @ordinary_timeout 10_000
@@ -117,6 +117,26 @@ defmodule Workpane.Git.Mutations do
   defp arguments(host, cwd, {:fetch, remote}, _, _) do
     with :ok <- validate_remote(host, cwd, remote),
          do: {:ok, ["fetch", "--", remote], @network_timeout}
+  end
+
+  defp arguments(
+         host,
+         cwd,
+         {:git_flow, action, topic, name, %{tag: tag, retention: retention} = options},
+         expected,
+         current
+       )
+       when action in ~w(start finish) and topic in ~w(feature release hotfix) and
+              tag in ~w(default skip) and retention in ~w(remove keep) do
+    with :ok <- unchanged_head(expected, current),
+         true <- current.state == :attached and current.entries == [],
+         :ok <- validate_branch(host, cwd, name),
+         {:ok, argv} <- Flow.arguments(host, cwd, action, topic, name, options) do
+      {:ok, argv, @ordinary_timeout}
+    else
+      false -> Error.result(:conflict)
+      {:error, _} = error -> error
+    end
   end
 
   defp arguments(host, cwd, {operation, remote, branch}, expected, current)
