@@ -54,6 +54,70 @@ defmodule Workpane.Git.MutationsTest do
   end
 
   @tag :tmp_dir
+  test "merge integrates a local branch into the checked-out branch", %{tmp_dir: root} do
+    git(root, ["init", "-q", "-b", "main"])
+    git(root, ["config", "user.name", "Operator"])
+    git(root, ["config", "user.email", "operator@example.invalid"])
+    git(root, ["config", "merge.ff", "true"])
+    git(root, ["commit", "--allow-empty", "-m", "Initial"])
+    git(root, ["switch", "-c", "feature/work"])
+    File.write!(Path.join(root, "feature.txt"), "feature\n")
+    git(root, ["add", "--", "feature.txt"])
+    git(root, ["commit", "-m", "Feature change"])
+    assert {:ok, %{head: feature_head}} = Git.status(:local, root)
+    git(root, ["tag", "refs/heads/tag-only"])
+    git(root, ["switch", "main"])
+    git(root, ["commit", "--allow-empty", "-m", "Main change"])
+    assert {:ok, %{head: main_head} = clean} = Git.status(:local, root)
+
+    assert {:error, %Error{code: :invalid_input}} =
+             Mutations.execute(:local, root, {:merge, "tag-only"}, clean)
+
+    File.write!(Path.join(root, "draft.txt"), "draft\n")
+
+    assert {:error, %Error{code: :conflict}} =
+             Mutations.execute(:local, root, {:merge, "feature/work"}, clean)
+
+    assert File.read!(Path.join(root, "draft.txt")) == "draft\n"
+    File.rm!(Path.join(root, "draft.txt"))
+
+    assert {:ok, _} = Mutations.execute(:local, root, {:merge, "feature/work"}, clean)
+    assert {:ok, %{branch: "main", entries: []}} = Git.status(:local, root)
+    assert File.read!(Path.join(root, "feature.txt")) == "feature\n"
+
+    parents = "#{main_head} #{feature_head}\n"
+
+    assert {:ok, %{exit_status: 0, stdout: ^parents}} =
+             Git.command(:local, root, ["show", "-s", "--format=%P", "HEAD"])
+  end
+
+  @tag :tmp_dir
+  test "a conflicting merge leaves Git's conflict state available for review", %{tmp_dir: root} do
+    git(root, ["init", "-q", "-b", "main"])
+    git(root, ["config", "user.name", "Operator"])
+    git(root, ["config", "user.email", "operator@example.invalid"])
+    File.write!(Path.join(root, "notes.txt"), "original\n")
+    git(root, ["add", "--", "notes.txt"])
+    git(root, ["commit", "-m", "Initial"])
+    git(root, ["switch", "-c", "feature"])
+    File.write!(Path.join(root, "notes.txt"), "feature\n")
+    git(root, ["commit", "-am", "Feature change"])
+    git(root, ["switch", "main"])
+    File.write!(Path.join(root, "notes.txt"), "main\n")
+    git(root, ["commit", "-am", "Main change"])
+    assert {:ok, %{head: main_head} = clean} = Git.status(:local, root)
+
+    assert {:error, %Error{code: :git_failed, detail: detail}} =
+             Mutations.execute(:local, root, {:merge, "feature"}, clean)
+
+    assert detail =~ "CONFLICT"
+
+    assert {:ok,
+            %{branch: "main", head: ^main_head, entries: [%{kind: :conflict, path: "notes.txt"}]}} =
+             Git.status(:local, root)
+  end
+
+  @tag :tmp_dir
   test "unborn unstage preserves bytes and commit fails on drift, hook refusal and index lock", %{
     tmp_dir: root
   } do

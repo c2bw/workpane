@@ -99,6 +99,21 @@ defmodule Workpane.Git.Mutations do
     end
   end
 
+  defp arguments(host, cwd, {:merge, branch}, expected, current) do
+    with :ok <- unchanged_head(expected, current),
+         true <- current.state == :attached and current.entries == [],
+         :ok <- validate_branch(host, cwd, branch),
+         ref = "refs/heads/" <> branch,
+         {:ok, %{exit_status: 0}} <-
+           Git.command(host, cwd, ["show-ref", "--verify", "--quiet", "--", ref]) do
+      {:ok, ["merge", "--no-edit", "--no-autostash", "--", ref], @ordinary_timeout}
+    else
+      false -> Error.result(:conflict)
+      {:error, _} = error -> error
+      {:ok, _} -> Error.result(:invalid_input)
+    end
+  end
+
   defp arguments(host, cwd, {:fetch, remote}, _, _) do
     with :ok <- validate_remote(host, cwd, remote),
          do: {:ok, ["fetch", "--", remote], @network_timeout}

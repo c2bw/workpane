@@ -133,6 +133,9 @@ defmodule WorkpaneWeb.SourceControl do
                   <select id="branch-operation" name="operation">
                     <option value="switch">Switch branch</option>
                     <option value="create">Create and switch</option>
+                    <option value="merge" disabled={@git.state != :attached}>
+                      Merge into current branch
+                    </option>
                   </select>
                 </div>
                 <div class="field">

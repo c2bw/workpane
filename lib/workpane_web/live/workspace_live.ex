@@ -274,6 +274,9 @@ defmodule WorkpaneWeb.WorkspaceLive do
   def handle_event("mutate-branch", %{"operation" => "create", "branch" => branch}, socket),
     do: {:noreply, mutate(socket, {:create_branch, branch})}
 
+  def handle_event("mutate-branch", %{"operation" => "merge", "branch" => branch}, socket),
+    do: {:noreply, mutate(socket, {:merge, branch})}
+
   def handle_event(_, _, socket), do: {:noreply, socket}
 
   @impl true
