@@ -5,6 +5,25 @@ function lanes(value) {
   return value ? value.split(",").map(Number) : [];
 }
 
+function pad(value) {
+  return String(value).padStart(2, "0");
+}
+
+function formatLocalTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatTimes(graph) {
+  for (const el of graph.querySelectorAll("time[datetime]")) {
+    const formatted = formatLocalTime(el.getAttribute("datetime"));
+    if (formatted) {
+      el.textContent = formatted;
+    }
+  }
+}
+
 function drawGraph(graph) {
   const width = Number(graph.dataset.lanes) * laneSpacing + 16;
   graph.style.setProperty("--graph-width", `${width}px`);
@@ -93,9 +112,11 @@ export const GitGraph = {
     this.resize.observe(this.el);
     this.theme = new MutationObserver(this.scheduleDraw);
     this.theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    formatTimes(this.el);
     this.scheduleDraw();
   },
   updated() {
+    formatTimes(this.el);
     this.scheduleDraw();
   },
   destroyed() {

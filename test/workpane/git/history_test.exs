@@ -98,6 +98,9 @@ defmodule Workpane.Git.HistoryTest do
     assert html =~ "3 additions, 0 deletions"
     assert html =~ "1 additions, 2 deletions"
     refute html =~ "0 additions, 0 deletions"
+
+    <<date::binary-size(10), "T", time::binary-size(5), _::binary>> = by_subject["Add notes"].date
+    assert html =~ ">#{date} #{time}</time>"
   end
 
   @tag :tmp_dir

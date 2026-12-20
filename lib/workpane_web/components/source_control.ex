@@ -524,7 +524,7 @@ defmodule WorkpaneWeb.SourceControl do
                     </span>
                     <code class="commit-oid" title={commit.oid}>{String.slice(commit.oid, 0, 8)}</code>
                     <span>{commit.author}</span>
-                    <time datetime={commit.date} title={commit.date}>{String.slice(commit.date, 0, 10)}</time>
+                    <time datetime={commit.date} title={commit.date}>{format_commit_time(commit.date)}</time>
                     <span
                       :if={commit.additions > 0 or commit.deletions > 0}
                       class="commit-stat"
@@ -602,6 +602,11 @@ defmodule WorkpaneWeb.SourceControl do
   end
 
   defp upstream_target(_), do: nil
+
+  defp format_commit_time(<<date::binary-size(10), "T", time::binary-size(5), _::binary>>),
+    do: "#{date} #{time}"
+
+  defp format_commit_time(date), do: String.slice(date, 0, 16)
 
   defp format_path(%{original_path: nil, path: path}), do: path
   defp format_path(%{original_path: original, path: path}), do: "#{original} → #{path}"
