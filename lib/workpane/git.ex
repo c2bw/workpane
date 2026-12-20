@@ -27,7 +27,7 @@ defmodule Workpane.Git do
 
   def command(host, path, args, opts \\ []), do: PathScope.run(host, path, :git, args, opts)
 
-  def status(host, path) do
+  def status(host, path, opts \\ []) do
     with {:ok, result} <-
            command(host, path, [
              "status",
@@ -38,7 +38,11 @@ defmodule Workpane.Git do
            ]) do
       case result do
         %{exit_status: 0, stdout_truncated?: false, stdout: output} ->
-          Workpane.Git.Status.parse(output)
+          with {:ok, status} <- Workpane.Git.Status.parse(output) do
+            if Keyword.get(opts, :snapshot_worktree, true),
+              do: {:ok, snapshot_worktree(host, path, status)},
+              else: {:ok, status}
+          end
 
         %{stdout_truncated?: true} ->
           Error.result(:too_large)
@@ -48,6 +52,20 @@ defmodule Workpane.Git do
       end
     end
   end
+
+  defp snapshot_worktree(host, path, %{staged: 0, conflicted: 0} = status)
+       when status.unstaged > 0 or status.untracked > 0 do
+    with {:ok, %{exit_status: 0, stdout_truncated?: false, stdout: output}} <-
+           PathScope.run(host, path, :git_worktree_tree, [], output_limit: 512),
+         oid = String.trim_trailing(output, "\n"),
+         true <- valid_oid?(oid) do
+      %{status | worktree_tree: oid}
+    else
+      _ -> status
+    end
+  end
+
+  defp snapshot_worktree(_, _, status), do: status
 
   def history(host, path, offset \\ 0), do: Workpane.Git.History.recent(host, path, offset)
 

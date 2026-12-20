@@ -26,6 +26,7 @@ defmodule Workpane.Git.Status do
     :head,
     :branch,
     :upstream,
+    :worktree_tree,
     ahead: 0,
     behind: 0,
     state: :attached,

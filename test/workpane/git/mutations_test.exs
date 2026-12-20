@@ -221,5 +221,38 @@ defmodule Workpane.Git.MutationsTest do
     assert {:ok, [%{subject: "Autostage everything"} | _]} = Git.history(:local, root, 0)
   end
 
+  @tag :tmp_dir
+  test "autostage rejects same-file content edits after the commit preview", %{tmp_dir: root} do
+    git(root, ["init", "-q", "-b", "main"])
+    git(root, ["config", "user.name", "Operator"])
+    git(root, ["config", "user.email", "operator@example.invalid"])
+    tracked = Path.join(root, "tracked.txt")
+    untracked = Path.join(root, "untracked.bin")
+    File.write!(tracked, "v1\n")
+    git(root, ["add", "--", "tracked.txt"])
+    git(root, ["commit", "-m", "Initial"])
+
+    File.write!(tracked, "v2\n")
+    File.write!(untracked, <<0, 255, 1>>)
+
+    for {path, bytes} <- [{tracked, "v3\n"}, {untracked, <<0, 255, 2>>}] do
+      assert {:ok, %{staged: 0, unstaged: 1, untracked: 1} = preview} = Git.status(:local, root)
+      File.write!(path, bytes)
+      assert {:ok, current} = Git.status(:local, root)
+      assert current.entries == preview.entries
+
+      assert {:error, %Error{code: :conflict}} =
+               Mutations.execute(:local, root, {:commit, "Stale preview"}, preview)
+
+      assert {:ok, %{head: head, staged: 0}} = Git.status(:local, root)
+      assert head == preview.head
+    end
+
+    assert {:ok, refreshed} = Git.status(:local, root)
+    assert {:ok, _} = Mutations.execute(:local, root, {:commit, "Reviewed changes"}, refreshed)
+    assert {:ok, %{stdout: "v3\n"}} = git(root, ["show", "HEAD:tracked.txt"])
+    assert {:ok, %{stdout: <<0, 255, 2>>}} = git(root, ["show", "HEAD:untracked.bin"])
+  end
+
   defp git(path, args), do: GitWorkflow.git!(:local, path, args)
 end

@@ -184,7 +184,7 @@ defmodule Workpane.WorkspaceServer do
   defp apply_result(state, {:ok, status}) do
     case HostConnection.backend(state.workspace.host_id) do
       {:ok, _, _, _, generation} when generation == state.generation ->
-        git = if status, do: Map.drop(Map.from_struct(status), [:entries])
+        git = if status, do: Map.drop(Map.from_struct(status), [:entries, :worktree_tree])
 
         publish(%{state | git_status: status}, %{
           state: :ready,

@@ -24,7 +24,7 @@ defmodule Workpane.Git.Mutations do
   end
 
   def execute(host, cwd, request, %Status{} = expected) do
-    with {:ok, current} <- Git.status(host, cwd),
+    with {:ok, current} <- Git.status(host, cwd, snapshot_worktree: false),
          {:ok, argv, timeout} <- arguments(host, cwd, request, expected, current) do
       run_mutation(host, cwd, argv, timeout)
     end
@@ -53,9 +53,11 @@ defmodule Workpane.Git.Mutations do
           else: Error.result(:conflict)
 
       current.unstaged > 0 or current.untracked > 0 ->
-        if expected.staged == 0 and worktree_entries(expected) == worktree_entries(current),
-          do: {:ok, :stage_all},
-          else: Error.result(:conflict)
+        if expected.staged == 0 and is_binary(expected.worktree_tree) and
+             expected.worktree_tree == current.worktree_tree and
+             worktree_entries(expected) == worktree_entries(current),
+           do: {:ok, :stage_all},
+           else: Error.result(:conflict)
 
       true ->
         Error.result(:conflict)

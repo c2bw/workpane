@@ -48,6 +48,30 @@ defmodule Workpane.Backend.Command do
 
   defp executable(:git, args), do: {:ok, ["git", "--no-pager", "-c", "color.ui=false" | args]}
 
+  # Stage into a disposable index and object directory, using the repository's existing objects.
+  defp executable(:git_worktree_tree, []) do
+    script = ~S"""
+    set -eu
+    index=$(git rev-parse --path-format=absolute --git-path index)
+    objects=$(git rev-parse --path-format=absolute --git-path objects)
+    snapshot=$(mktemp -d)
+    trap 'rm -rf -- "$snapshot"' EXIT
+
+    mkdir -p -- "$snapshot/objects/info"
+    ln -s -- "$objects" "$snapshot/repository-objects"
+    printf '%s\n' ../repository-objects > "$snapshot/objects/info/alternates"
+    if [ -e "$index" ]; then
+      cp -- "$index" "$snapshot/index"
+    fi
+
+    export GIT_INDEX_FILE="$snapshot/index" GIT_OBJECT_DIRECTORY="$snapshot/objects"
+    git -c core.hooksPath=/dev/null -c core.splitIndex=false add -A
+    git -c core.hooksPath=/dev/null -c core.splitIndex=false write-tree
+    """
+
+    {:ok, ["sh", "-c", script]}
+  end
+
   defp executable(:list, []),
     do: {:ok, ["find", "-P", ".", "-mindepth", "1", "-maxdepth", "1", "-printf", "%y\\0%f\\0"]}
 
