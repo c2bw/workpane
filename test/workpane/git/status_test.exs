@@ -1,6 +1,8 @@
 defmodule Workpane.Git.StatusTest do
   use ExUnit.Case, async: true
 
+  import Phoenix.LiveViewTest
+
   alias Workpane.Git
   alias Workpane.Git.{Diff, Status}
   alias Workpane.Backend.Error
@@ -87,6 +89,24 @@ defmodule Workpane.Git.StatusTest do
     assert {:ok, status} = Git.status(:local, linked)
     deletion = Enum.find(status.entries, &(&1.path == "-space file"))
     assert {:ok, %{additions: 0, deletions: 1}} = Diff.file(:local, linked, deletion, :staged)
+  end
+
+  test "upstream_counts renders separate ahead and behind indicators only when upstream is set" do
+    html =
+      render_component(&WorkpaneWeb.SourceControl.upstream_counts/1,
+        git: %{upstream: "origin/main", ahead: 2, behind: 0},
+        class: "ws-upstream"
+      )
+
+    assert html =~ ~s(class="upstream-counts ws-upstream")
+    assert html =~ ~s(class="upstream-ahead")
+    assert html =~ "↑2"
+    assert html =~ ~s(class="upstream-behind is-zero")
+    assert html =~ "↓0"
+
+    assert render_component(&WorkpaneWeb.SourceControl.upstream_counts/1,
+             git: %{upstream: nil, ahead: 0, behind: 0}
+           ) == ""
   end
 
   defp git!(root, args) do

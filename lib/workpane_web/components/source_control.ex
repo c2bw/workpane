@@ -40,7 +40,7 @@ defmodule WorkpaneWeb.SourceControl do
             </span>
             <span :if={@git.upstream} class="upstream-pill" title={@git.upstream}>
               <span class="upstream-name">{@git.upstream}</span>
-              <span class="upstream-counts">↑{@git.ahead} ↓{@git.behind}</span>
+              <.upstream_counts git={@git} />
             </span>
           </div>
           <p :if={@snapshot[:state] == :stale} role="status" class="banner banner-warn">
@@ -557,6 +557,27 @@ defmodule WorkpaneWeb.SourceControl do
         </div>
       </div>
     </section>
+    """
+  end
+
+  attr :git, :map, required: true
+  attr :class, :string, default: nil
+
+  def upstream_counts(assigns) do
+    ~H"""
+    <span
+      :if={@git.upstream}
+      class={["upstream-counts", @class]}
+      title={"#{@git.upstream}: #{@git.ahead} ahead, #{@git.behind} behind"}
+      aria-label={"#{@git.ahead} ahead, #{@git.behind} behind #{@git.upstream}"}
+    >
+      <span class={if(@git.ahead == 0, do: "upstream-ahead is-zero", else: "upstream-ahead")}>
+        ↑{@git.ahead}
+      </span>
+      <span class={if(@git.behind == 0, do: "upstream-behind is-zero", else: "upstream-behind")}>
+        ↓{@git.behind}
+      </span>
+    </span>
     """
   end
 

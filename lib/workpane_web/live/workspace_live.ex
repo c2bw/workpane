@@ -564,10 +564,13 @@ defmodule WorkpaneWeb.WorkspaceLive do
                     </span>
                     <small class="ws-path muted">{workspace.root}</small>
                     <small :if={snap[:git]} class="workspace-git">
-                      <strong class="ws-branch">
-                        <.icon name="branch" class="icon-xs" />
-                        <span>{SourceControl.branch(snap.git)}</span>
-                      </strong>
+                      <span class="ws-branch-group">
+                        <strong class="ws-branch">
+                          <.icon name="branch" class="icon-xs" />
+                          <span>{SourceControl.branch(snap.git)}</span>
+                        </strong>
+                        <SourceControl.upstream_counts git={snap.git} class="ws-upstream" />
+                      </span>
                       <span class="ws-counts">
                         <span :if={snap.git.staged > 0} class="ws-pill ws-pill-staged">+{snap.git.staged}</span>
                         <span :if={snap.git.unstaged > 0} class="ws-pill ws-pill-mod">~{snap.git.unstaged}</span>
