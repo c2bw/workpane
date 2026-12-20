@@ -525,6 +525,15 @@ defmodule WorkpaneWeb.SourceControl do
                     <code class="commit-oid" title={commit.oid}>{String.slice(commit.oid, 0, 8)}</code>
                     <span>{commit.author}</span>
                     <time datetime={commit.date} title={commit.date}>{String.slice(commit.date, 0, 10)}</time>
+                    <span
+                      :if={commit.additions > 0 or commit.deletions > 0}
+                      class="commit-stat"
+                      aria-label={"#{commit.additions} additions, #{commit.deletions} deletions"}
+                    >
+                      <span class="stat-add">+{commit.additions}</span>
+                      <span class="stat-sep">/</span>
+                      <span class="stat-del">−{commit.deletions}</span>
+                    </span>
                   </span>
                 </button>
               </li>

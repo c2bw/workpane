@@ -6,12 +6,12 @@ defmodule Workpane.Git.History do
 
   @page_size 25
   @max_offset 10_000
-  @format "--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%D"
+  @format "--format=%x00%H%x00%P%x00%an%x00%aI%x00%s%x00%D%x00"
 
   def page_size, do: @page_size
 
   def recent(host, path, offset) when offset in 0..@max_offset do
-    with {:ok, commits} <- log(host, path, offset, @page_size, ["HEAD"]) do
+    with {:ok, commits} <- log(host, path, offset, @page_size, ["HEAD"], false) do
       {:ok, Enum.map(commits, &Map.take(&1, [:oid, :author, :date, :subject]))}
     end
   end
@@ -19,7 +19,7 @@ defmodule Workpane.Git.History do
   def graph(host, path, offset) when offset in 0..@max_offset do
     revisions = ["--topo-order", "--branches", "--remotes", "--tags", "HEAD"]
 
-    with {:ok, commits} <- log(host, path, offset, @page_size + 1, revisions) do
+    with {:ok, commits} <- log(host, path, offset, @page_size + 1, revisions, true) do
       {visible, rest} = Enum.split(commits, @page_size)
       {items, lanes} = layout(visible)
 
@@ -32,7 +32,12 @@ defmodule Workpane.Git.History do
     end
   end
 
-  defp log(host, path, offset, count, revisions) do
+  defp log(host, path, offset, count, revisions, stats?) do
+    stat_flags =
+      if stats?,
+        do: ["--shortstat", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv"],
+        else: []
+
     args =
       [
         "log",
@@ -47,9 +52,8 @@ defmodule Workpane.Git.History do
         "--decorate-refs=refs/tags/*",
         "--max-count=#{count}",
         "--skip=#{offset}",
-        "-z",
         @format
-      ] ++ revisions ++ ["--"]
+      ] ++ stat_flags ++ revisions ++ ["--"]
 
     with {:ok, result} <- Git.command(host, path, args, output_limit: 262_144) do
       case result do
@@ -65,20 +69,42 @@ defmodule Workpane.Git.History do
     end
   end
 
-  defp parse(output) do
-    output
+  defp parse(<<0, rest::binary>>) do
+    rest
     |> :binary.split(<<0>>, [:global])
-    |> Enum.chunk_every(6, 6, :discard)
-    |> Enum.map(fn [oid, parents, author, date, subject, decorations] ->
+    |> Enum.chunk_every(7, 7, :discard)
+    |> Enum.map(fn [oid, parents, author, date, subject, decorations, shortstat] ->
+      {additions, deletions} = stat(shortstat)
+
       %{
         oid: oid,
         parents: :binary.split(parents, " ", [:global, :trim_all]),
         author: safe_label(author),
         date: date,
         subject: safe_label(subject),
-        refs: refs(decorations)
+        refs: refs(decorations),
+        additions: additions,
+        deletions: deletions
       }
     end)
+  end
+
+  defp parse(_), do: []
+
+  defp stat(text) do
+    additions =
+      case Regex.run(~r/(\d+) insertions?\(\+\)/, text) do
+        [_, count] -> String.to_integer(count)
+        _ -> 0
+      end
+
+    deletions =
+      case Regex.run(~r/(\d+) deletions?\(-\)/, text) do
+        [_, count] -> String.to_integer(count)
+        _ -> 0
+      end
+
+    {additions, deletions}
   end
 
   defp refs(decorations) do

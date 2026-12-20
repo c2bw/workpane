@@ -1,6 +1,8 @@
 defmodule Workpane.Git.HistoryTest do
   use ExUnit.Case, async: true
 
+  import Phoenix.LiveViewTest
+
   alias Workpane.{Git, GitWorkflow}
   alias Workpane.Git.{Diff, History}
 
@@ -52,8 +54,50 @@ defmodule Workpane.Git.HistoryTest do
     assert {:ok, %{state: :text, additions: 1, deletions: 0}} =
              Diff.commit(:local, root, merge.oid)
 
+    assert merge.additions == 1
+    assert merge.deletions == 0
+    assert feature.additions == 1
+    assert feature.deletions == 0
+    assert main.additions == 0
+    assert main.deletions == 0
+    assert base.additions == 0
+    assert base.deletions == 0
+
     assert {:ok, recent} = Git.history(:local, root)
     refute Enum.any?(recent, &(&1.subject == "Unmerged tip"))
+  end
+
+  @tag :tmp_dir
+  test "graph reports additions and deletions for edits, deletions, and binary commits", %{
+    tmp_dir: root
+  } do
+    File.write!(Path.join(root, "notes.txt"), "one\ntwo\nthree\n")
+    git(root, ["add", "notes.txt"])
+    git(root, ["commit", "-m", "Add notes"])
+
+    File.write!(Path.join(root, "notes.txt"), "one\nchanged\n")
+    git(root, ["add", "notes.txt"])
+    git(root, ["commit", "-m", "Edit notes"])
+
+    File.write!(Path.join(root, "data.bin"), <<0, 1, 2, 3>>)
+    git(root, ["add", "data.bin"])
+    git(root, ["commit", "-m", "Add binary"])
+
+    assert {:ok, %{items: items}} = History.graph(:local, root, 0)
+    by_subject = Map.new(items, &{&1.subject, &1})
+
+    assert %{additions: 3, deletions: 0} = by_subject["Add notes"]
+    assert %{additions: 1, deletions: 2} = by_subject["Edit notes"]
+    assert %{additions: 0, deletions: 0} = by_subject["Add binary"]
+
+    html =
+      render_component(&WorkpaneWeb.SourceControl.history/1,
+        history: %{status: :ready, items: items, lanes: 1, offset: 0, has_older?: false}
+      )
+
+    assert html =~ "3 additions, 0 deletions"
+    assert html =~ "1 additions, 2 deletions"
+    refute html =~ "0 additions, 0 deletions"
   end
 
   @tag :tmp_dir
