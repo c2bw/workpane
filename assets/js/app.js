@@ -59,6 +59,7 @@ const WorkspaceKeys = {
         this.pushEvent("quick-open", {});
       } else if (event.altKey && (key === "[" || key === "]")) {
         const items = [...this.el.querySelectorAll(".workspace-button")];
+        if (items.length === 0) return;
         const active = items.findIndex((item) => item.hasAttribute("aria-current"));
         const next = (active + (key === "]" ? 1 : -1) + items.length) % items.length;
         if (items[next]) {

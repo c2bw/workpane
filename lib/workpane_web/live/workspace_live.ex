@@ -20,6 +20,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
     {:ok,
      socket
      |> assign(
+       selected_id: nil,
        browser: nil,
        listing: nil,
        busy: false,
@@ -42,6 +43,15 @@ defmodule WorkpaneWeb.WorkspaceLive do
        panel: :git
      )
      |> refresh_catalog()}
+  end
+
+  @impl true
+  def handle_params(%{"id" => id}, _uri, socket) do
+    {:noreply, socket |> assign(:selected_id, parse_id(id)) |> refresh_catalog()}
+  end
+
+  def handle_params(_params, _uri, socket) do
+    {:noreply, socket |> assign(:selected_id, nil) |> refresh_catalog()}
   end
 
   @impl true
@@ -413,12 +423,12 @@ defmodule WorkpaneWeb.WorkspaceLive do
   def handle_async(:browse, {:ok, {:ok, listing}}, socket),
     do: {:noreply, assign(socket, listing: listing, busy: false)}
 
-  def handle_async(:register, {:ok, {:ok, _}}, socket),
+  def handle_async(:register, {:ok, {:ok, workspace}}, socket),
     do:
       {:noreply,
        socket
        |> assign(browser: nil, listing: nil, busy: false, suggested: nil)
-       |> refresh_catalog()}
+       |> push_patch(to: ~p"/workspaces/#{workspace.id}")}
 
   def handle_async(
         :register,
@@ -925,7 +935,11 @@ defmodule WorkpaneWeb.WorkspaceLive do
   defp refresh_catalog(socket) do
     workspaces = Workspaces.list()
     snapshots = Map.new(workspaces, &{&1.id, WorkspaceServer.snapshot(&1.id)})
-    active = Workspaces.active()
+    active = resolve_active(workspaces, socket.assigns[:selected_id])
+
+    if connected?(socket) do
+      Workpane.Viewers.focus(active && active.id)
+    end
 
     socket =
       if active_id(active) != active_id(socket.assigns.active) do
@@ -1250,17 +1264,59 @@ defmodule WorkpaneWeb.WorkspaceLive do
     end
   end
 
-  defp update_workspace(socket, workspace, "select"),
-    do: persist(socket, Workspaces.select(workspace))
+  defp resolve_active(workspaces, id) when is_integer(id) do
+    Enum.find(workspaces, &(&1.id == id and &1.open))
+  end
 
-  defp update_workspace(socket, workspace, "close"),
-    do: persist(socket, Workspaces.update(workspace, %{open: false}))
+  defp resolve_active(workspaces, _nil) do
+    case Workspaces.active() do
+      %{id: id} -> Enum.find(workspaces, &(&1.id == id))
+      _ -> nil
+    end
+  end
+
+  defp update_workspace(socket, workspace, "select") do
+    case Workspaces.select(workspace) do
+      {:ok, selected} ->
+        socket
+        |> assign(:notice, nil)
+        |> push_patch(to: ~p"/workspaces/#{selected.id}")
+
+      other ->
+        persist(socket, other)
+    end
+  end
+
+  defp update_workspace(socket, workspace, "close") do
+    case Workspaces.update(workspace, %{open: false}) do
+      {:ok, _} ->
+        socket = assign(socket, :notice, nil)
+
+        if socket.assigns[:selected_id] == workspace.id,
+          do: push_patch(socket, to: ~p"/"),
+          else: maybe_refresh_catalog(socket)
+
+      other ->
+        persist(socket, other)
+    end
+  end
 
   defp update_workspace(socket, workspace, "monitor"),
     do: persist(socket, Workspaces.update(workspace, %{monitor: not workspace.monitor}))
 
-  defp update_workspace(socket, workspace, "remove"),
-    do: persist(socket, Workspaces.remove(workspace))
+  defp update_workspace(socket, workspace, "remove") do
+    case Workspaces.remove(workspace) do
+      {:ok, _} ->
+        socket = assign(socket, :notice, nil)
+
+        if socket.assigns[:selected_id] == workspace.id,
+          do: push_patch(socket, to: ~p"/"),
+          else: maybe_refresh_catalog(socket)
+
+      other ->
+        persist(socket, other)
+    end
+  end
 
   defp update_workspace(socket, workspace, "up"),
     do: persist(socket, Workspaces.move(workspace, :up))
@@ -1268,7 +1324,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
   defp update_workspace(socket, workspace, "down"),
     do: persist(socket, Workspaces.move(workspace, :down))
 
-  defp persist(socket, {:ok, _}), do: socket |> assign(:notice, nil) |> refresh_catalog()
+  defp persist(socket, {:ok, _}), do: socket |> assign(:notice, nil) |> maybe_refresh_catalog()
 
   defp persist(socket, {:error, %Error{code: :conflict}}),
     do:
@@ -1279,6 +1335,11 @@ defmodule WorkpaneWeb.WorkspaceLive do
       )
 
   defp persist(socket, _), do: assign(socket, :notice, "The workspace could not be updated.")
+
+  defp maybe_refresh_catalog(socket) do
+    # Connected sockets receive the {:workspace_catalog, _} PubSub broadcast immediately.
+    if connected?(socket), do: socket, else: refresh_catalog(socket)
+  end
 
   defp workspace_status(%{monitor: false}, _), do: "Monitoring paused"
 

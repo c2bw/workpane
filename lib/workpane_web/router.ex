@@ -30,6 +30,7 @@ defmodule WorkpaneWeb.Router do
 
     live_session :admin, on_mount: {WorkpaneWeb.AdminAuth, :require_admin} do
       live "/", WorkspaceLive
+      live "/workspaces/:id", WorkspaceLive
       live "/hosts", HostsLive
     end
   end

@@ -107,6 +107,7 @@ defmodule WorkpaneWeb.SourceControl do
           <div class="sc-tools">
             <details id="remote-operations" class="accordion">
               <summary>Remote operations</summary>
+              <% {default_remote, default_remote_branch} = remote_defaults(@git) %>
               <.form for={%{}} id="network-form" phx-submit="mutate-network" class="form-stack">
                 <div class="field">
                   <label for="network-operation">Operation</label>
@@ -124,11 +125,22 @@ defmodule WorkpaneWeb.SourceControl do
                 </div>
                 <div class="field">
                   <label for="network-remote">Remote</label>
-                  <input id="network-remote" name="remote" value="origin" required maxlength="200" />
+                  <input
+                    id="network-remote"
+                    name="remote"
+                    value={default_remote}
+                    required
+                    maxlength="200"
+                  />
                 </div>
                 <div class="field">
                   <label for="network-branch">Remote branch for pull or push</label>
-                  <input id="network-branch" name="branch" value={@git.branch} maxlength="200" />
+                  <input
+                    id="network-branch"
+                    name="branch"
+                    value={default_remote_branch}
+                    maxlength="200"
+                  />
                 </div>
                 <button type="submit" class="btn-primary btn-sm" disabled={!ready}>
                   Run remote operation
@@ -602,6 +614,13 @@ defmodule WorkpaneWeb.SourceControl do
   end
 
   defp upstream_target(_), do: nil
+
+  defp remote_defaults(git) do
+    case upstream_target(git) do
+      {remote, branch} -> {remote, branch}
+      nil -> {"origin", git.branch}
+    end
+  end
 
   defp format_commit_time(<<date::binary-size(10), "T", time::binary-size(5), _::binary>>),
     do: "#{date} #{time}"

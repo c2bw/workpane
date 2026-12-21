@@ -17,7 +17,7 @@ defmodule Workpane.Git.History do
   end
 
   def graph(host, path, offset) when offset in 0..@max_offset do
-    revisions = ["--topo-order", "--branches", "--remotes", "--tags", "HEAD"]
+    revisions = ["--date-order", "--branches", "--remotes", "--tags", "HEAD"]
 
     with {:ok, commits} <- log(host, path, offset, @page_size + 1, revisions, true) do
       {visible, rest} = Enum.split(commits, @page_size)

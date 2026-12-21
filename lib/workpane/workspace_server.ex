@@ -149,31 +149,19 @@ defmodule Workpane.WorkspaceServer do
     end
   end
 
+  def handle_info({:focused_workspaces, focused}, state) do
+    active =
+      if MapSet.size(focused) > 0,
+        do: MapSet.member?(focused, state.workspace.id),
+        else: match?(%{id: id} when id == state.workspace.id, Workspaces.active())
+
+    {:noreply, apply_active_change(state, state.workspace, active)}
+  end
+
   def handle_info({:workspace_catalog, _}, state) do
     workspace = Workspaces.get(state.workspace.id) || state.workspace
     active = active?(workspace.id)
-    was_active? = state.active?
-
-    HostPoller.update(workspace.host_id, workspace.id, %{
-      workspace: workspace,
-      active?: active,
-      open?: workspace.open,
-      ready?: state.snapshot.state == :ready
-    })
-
-    updated = %{state | workspace: workspace, active?: active}
-
-    cond do
-      state.viewers_active? and active and not was_active? ->
-        updated = %{updated | unchanged_polls: 0}
-        {:noreply, updated |> request_active_refresh() |> schedule(@active_interval)}
-
-      not active and was_active? ->
-        {:noreply, cancel_tick(updated)}
-
-      true ->
-        {:noreply, updated}
-    end
+    {:noreply, apply_active_change(state, workspace, active)}
   end
 
   def handle_info({:poll_result, generation, result}, %{active?: false} = state) do
@@ -350,7 +338,38 @@ defmodule Workpane.WorkspaceServer do
     %{state | debounce: nil, watcher: nil}
   end
 
-  defp active?(id), do: match?(%{id: ^id}, Workspaces.active())
+  defp apply_active_change(state, workspace, active) do
+    was_active? = state.active?
+
+    HostPoller.update(workspace.host_id, workspace.id, %{
+      workspace: workspace,
+      active?: active,
+      open?: workspace.open,
+      ready?: state.snapshot.state == :ready
+    })
+
+    updated = %{state | workspace: workspace, active?: active}
+
+    cond do
+      state.viewers_active? and active and not was_active? ->
+        updated = %{updated | unchanged_polls: 0}
+        updated |> request_active_refresh() |> schedule(@active_interval)
+
+      not active and was_active? ->
+        cancel_tick(updated)
+
+      true ->
+        updated
+    end
+  end
+
+  defp active?(id) do
+    focused = Viewers.focused_ids()
+
+    if MapSet.size(focused) > 0,
+      do: MapSet.member?(focused, id),
+      else: match?(%{id: ^id}, Workspaces.active())
+  end
 
   defp active_interval(%{watcher: watcher, unchanged_polls: n})
        when not is_nil(watcher) and n >= 1,

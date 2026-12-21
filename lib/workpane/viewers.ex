@@ -1,7 +1,7 @@
 defmodule Workpane.Viewers do
   @moduledoc """
-  Tracks connected LiveView browser sessions so workspace polling can pause
-  after an idle grace period when nobody is viewing the web interface.
+  Tracks connected LiveView browser sessions and their focused workspaces so
+  workspace polling can pause when idle and prioritize currently viewed workspaces.
   """
   use GenServer
 
@@ -25,12 +25,32 @@ defmodule Workpane.Viewers do
     end
   end
 
+  def focus(workspace_id, pid \\ self(), server \\ __MODULE__) when is_pid(pid) do
+    if GenServer.whereis(server) do
+      GenServer.call(server, {:focus, pid, workspace_id})
+    else
+      :ok
+    end
+  end
+
   def active?(server \\ __MODULE__) do
     if GenServer.whereis(server) do
       GenServer.call(server, :active?)
     else
       false
     end
+  end
+
+  def focused_ids(server \\ __MODULE__) do
+    if GenServer.whereis(server) do
+      GenServer.call(server, :focused_ids)
+    else
+      MapSet.new()
+    end
+  end
+
+  def focused?(workspace_id, server \\ __MODULE__) do
+    MapSet.member?(focused_ids(server), workspace_id)
   end
 
   @impl true
@@ -40,6 +60,8 @@ defmodule Workpane.Viewers do
     {:ok,
      %{
        viewers: %{},
+       focus: %{},
+       focused_ids: MapSet.new(),
        active?: false,
        timer: nil,
        grace_ms: grace_ms,
@@ -49,29 +71,26 @@ defmodule Workpane.Viewers do
 
   @impl true
   def handle_call({:register, pid}, _from, state) do
-    state = cancel_timer(state)
+    {:reply, :ok, ensure_viewer(state, pid)}
+  end
 
-    state =
-      if Map.has_key?(state.viewers, pid) do
-        state
-      else
-        ref = Process.monitor(pid)
-        %{state | viewers: Map.put(state.viewers, pid, ref)}
-      end
+  def handle_call({:focus, pid, workspace_id}, _from, state) do
+    state = ensure_viewer(state, pid)
 
-    state =
-      if state.active? do
-        state
-      else
-        broadcast(state, true)
-        %{state | active?: true}
-      end
+    focus =
+      if is_integer(workspace_id),
+        do: Map.put(state.focus, pid, workspace_id),
+        else: Map.delete(state.focus, pid)
 
-    {:reply, :ok, state}
+    {:reply, :ok, update_focused(%{state | focus: focus})}
   end
 
   def handle_call(:active?, _from, state) do
     {:reply, state.active?, state}
+  end
+
+  def handle_call(:focused_ids, _from, state) do
+    {:reply, state.focused_ids, state}
   end
 
   @impl true
@@ -79,7 +98,8 @@ defmodule Workpane.Viewers do
     case Map.get(state.viewers, pid) do
       ^ref ->
         viewers = Map.delete(state.viewers, pid)
-        state = %{state | viewers: viewers}
+        focus = Map.delete(state.focus, pid)
+        state = update_focused(%{state | viewers: viewers, focus: focus})
 
         state =
           if map_size(viewers) == 0 and state.active? and is_nil(state.timer) do
@@ -99,7 +119,7 @@ defmodule Workpane.Viewers do
     state = %{state | timer: nil}
 
     if map_size(state.viewers) == 0 and state.active? do
-      broadcast(state, false)
+      broadcast(state, {:viewers_active, false})
       {:noreply, %{state | active?: false}}
     else
       {:noreply, state}
@@ -107,6 +127,36 @@ defmodule Workpane.Viewers do
   end
 
   def handle_info(_, state), do: {:noreply, state}
+
+  defp ensure_viewer(state, pid) do
+    state = cancel_timer(state)
+
+    state =
+      if Map.has_key?(state.viewers, pid) do
+        state
+      else
+        ref = Process.monitor(pid)
+        %{state | viewers: Map.put(state.viewers, pid, ref)}
+      end
+
+    if state.active? do
+      state
+    else
+      broadcast(state, {:viewers_active, true})
+      %{state | active?: true}
+    end
+  end
+
+  defp update_focused(state) do
+    next = state.focus |> Map.values() |> MapSet.new()
+
+    if next == state.focused_ids do
+      state
+    else
+      broadcast(state, {:focused_workspaces, next})
+      %{state | focused_ids: next}
+    end
+  end
 
   defp schedule_idle(state) do
     token = make_ref()
@@ -121,8 +171,8 @@ defmodule Workpane.Viewers do
 
   defp cancel_timer(state), do: state
 
-  defp broadcast(%{broadcast?: true}, active?) do
-    Phoenix.PubSub.broadcast(PubSub, @topic, {:viewers_active, active?})
+  defp broadcast(%{broadcast?: true}, message) do
+    Phoenix.PubSub.broadcast(PubSub, @topic, message)
   end
 
   defp broadcast(_, _), do: :ok

@@ -23,8 +23,11 @@ for (const rule of ["th_open", "td_open"]) {
   markdown.renderer.rules[rule] = (tokens, index, options, _env, renderer) => {
     const token = tokens[index];
     const style = token.attrGet("style");
-    if (style) {
-      token.attrs = [["class", style.replace("text-align:", "align-")]];
+    const match = style && /text-align\s*:\s*(left|center|right)/i.exec(style);
+    if (match) {
+      token.attrs = [["class", `align-${match[1].toLowerCase()}`]];
+    } else if (style) {
+      token.attrs = token.attrs.filter(([name]) => name !== "style");
     }
     return renderer.renderToken(tokens, index, options);
   };
