@@ -111,7 +111,7 @@ defmodule Workpane.Editor do
   defp read_disk(workspace, path) do
     with {:ok, host, generation} <- Workspaces.backend(workspace),
          {:ok, absolute} <- PathScope.resolve(host, workspace.root, path),
-         {:ok, bytes} <- Files.read_file(host, workspace.root, path),
+         {:ok, bytes} <- Files.read_resolved(host, absolute),
          {:ok, format} <- Text.decode(bytes),
          {:ok, metadata} <- Write.identity(host, absolute),
          {:ok, _, _, _, ^generation} <- Workpane.HostConnection.backend(workspace.host_id) do

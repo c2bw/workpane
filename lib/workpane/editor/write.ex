@@ -2,8 +2,37 @@ defmodule Workpane.Editor.Write do
   @moduledoc "Guarded local and SFTP atomic replacement of regular files."
 
   import Bitwise
+  require Record
   alias Workpane.Files
   alias Workpane.Backend.{Error, PathScope, SSH}
+
+  Record.defrecordp(:file_info, Record.extract(:file_info, from_lib: "kernel/include/file.hrl"))
+
+  def identity(:local, path) do
+    case :file.read_link_info(path, [{:time, :posix}]) do
+      {:ok,
+       file_info(
+         mode: mode,
+         uid: uid,
+         gid: gid,
+         links: links,
+         major_device: device,
+         inode: inode
+       )} ->
+        {:ok,
+         %{
+           mode: mode,
+           uid: Integer.to_string(uid),
+           gid: Integer.to_string(gid),
+           links: links,
+           device: Integer.to_string(device),
+           inode: Integer.to_string(inode)
+         }}
+
+      {:error, _} ->
+        Error.result(:not_found)
+    end
+  end
 
   def identity(host, path) do
     result = PathScope.run(host, "/", :file_identity, [path], output_limit: 512)
@@ -78,7 +107,7 @@ defmodule Workpane.Editor.Write do
          {:ok, info} <- identity(host, target),
          :ok <- writable_regular(info),
          true <- identity_hash(info) == expected_identity,
-         {:ok, current} <- Files.read_file(host, root, path),
+         {:ok, current} <- Files.read_resolved(host, target),
          true <- :crypto.hash(:sha256, current) == expected_hash do
       {:ok, target, info}
     else

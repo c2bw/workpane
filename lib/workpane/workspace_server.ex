@@ -2,12 +2,14 @@ defmodule Workpane.WorkspaceServer do
   @moduledoc "Background workspace reconciliation, independent of browser sessions."
   use GenServer
 
-  alias Workpane.{Files, Git, HostConnection, PubSub, Viewers, Workspaces}
+  alias Workpane.{Files, Git, HostConnection, HostPoller, PubSub, Viewers, Workspaces}
   alias Workpane.Backend.{Error, PathScope}
 
   @topic "workspaces"
-  @background_interval 10_000
-  @active_interval 2_000
+  @active_interval 2_500
+  @active_watch_interval 5_000
+  @busy_retry_min 600
+  @busy_retry_jitter 400
 
   def topic, do: @topic
 
@@ -62,6 +64,7 @@ defmodule Workpane.WorkspaceServer do
     Phoenix.PubSub.subscribe(PubSub, Viewers.topic())
 
     viewers_active? = Viewers.active?()
+    active? = active?(workspace.id)
 
     state = %{
       workspace: workspace,
@@ -71,13 +74,24 @@ defmodule Workpane.WorkspaceServer do
       tick: nil,
       debounce: nil,
       watcher: nil,
-      active?: active?(workspace.id),
+      active?: active?,
       viewers_active?: viewers_active?,
+      unchanged_polls: 0,
+      force_publish?: false,
       git_status: nil,
       snapshot: %{state: :stale, git: nil}
     }
 
-    {:ok, if(viewers_active?, do: schedule(state, :rand.uniform(500)), else: state)}
+    HostPoller.register(workspace, active?)
+
+    state =
+      cond do
+        not viewers_active? -> state
+        active? -> schedule(state, 50)
+        true -> maybe_start_local_watch(state)
+      end
+
+    {:ok, state}
   end
 
   @impl true
@@ -85,20 +99,39 @@ defmodule Workpane.WorkspaceServer do
   def handle_call(:git_status, _, state), do: {:reply, state.git_status, state}
 
   @impl true
-  def handle_cast(:refresh, state), do: {:noreply, request_refresh(state)}
+  def handle_cast(:refresh, state) do
+    if state.active? do
+      {:noreply, request_active_refresh(%{state | force_publish?: true})}
+    else
+      HostPoller.request_refresh(state.workspace.host_id, state.workspace.id)
+      {:noreply, state}
+    end
+  end
 
   @impl true
   def handle_info({:viewers_active, true}, %{viewers_active?: false} = state) do
-    state = %{state | viewers_active?: true}
-    {:noreply, state |> request_refresh() |> schedule(interval(state))}
+    state = %{state | viewers_active?: true, unchanged_polls: 0}
+
+    if state.active? do
+      {:noreply, state |> request_active_refresh() |> schedule(active_interval(state))}
+    else
+      {:noreply, maybe_start_local_watch(state)}
+    end
   end
 
   def handle_info({:viewers_active, false}, %{viewers_active?: true} = state) do
     {:noreply, pause_monitoring(%{state | viewers_active?: false})}
   end
 
-  def handle_info({:tick, token}, %{tick: {_, token}, viewers_active?: true} = state) do
-    {:noreply, state |> Map.put(:tick, nil) |> request_refresh() |> schedule(interval(state))}
+  def handle_info(
+        {:tick, token},
+        %{tick: {_, token}, viewers_active?: true, active?: true} = state
+      ) do
+    {:noreply,
+     state
+     |> Map.put(:tick, nil)
+     |> request_active_refresh()
+     |> schedule(active_interval(state))}
   end
 
   def handle_info({:tick, token}, %{tick: {_, token}} = state) do
@@ -108,18 +141,48 @@ defmodule Workpane.WorkspaceServer do
   def handle_info(
         {:host_changed, id},
         %{workspace: %{host_id: id}, viewers_active?: true} = state
-      ),
-      do: {:noreply, request_refresh(state)}
+      ) do
+    if state.active? do
+      {:noreply, request_active_refresh(state)}
+    else
+      {:noreply, maybe_start_local_watch(state)}
+    end
+  end
 
   def handle_info({:workspace_catalog, _}, state) do
-    active = active?(state.workspace.id)
-    updated = %{state | active?: active}
+    workspace = Workspaces.get(state.workspace.id) || state.workspace
+    active = active?(workspace.id)
+    was_active? = state.active?
 
-    {:noreply,
-     if(state.viewers_active? and active and not state.active?,
-       do: updated |> request_refresh() |> schedule(@active_interval),
-       else: updated
-     )}
+    HostPoller.update(workspace.host_id, workspace.id, %{
+      workspace: workspace,
+      active?: active,
+      open?: workspace.open,
+      ready?: state.snapshot.state == :ready
+    })
+
+    updated = %{state | workspace: workspace, active?: active}
+
+    cond do
+      state.viewers_active? and active and not was_active? ->
+        updated = %{updated | unchanged_polls: 0}
+        {:noreply, updated |> request_active_refresh() |> schedule(@active_interval)}
+
+      not active and was_active? ->
+        {:noreply, cancel_tick(updated)}
+
+      true ->
+        {:noreply, updated}
+    end
+  end
+
+  def handle_info({:poll_result, generation, result}, %{active?: false} = state) do
+    {:noreply, apply_result(%{state | generation: generation}, result)}
+  end
+
+  def handle_info({:poll_result, _generation, _result}, %{active?: true} = state) do
+    # Active workspace owns its own high-detail fast lane; ignore late background batch results.
+    {:noreply, state}
   end
 
   def handle_info({ref, result}, %{task: %Task{ref: ref}} = state) do
@@ -136,20 +199,28 @@ defmodule Workpane.WorkspaceServer do
   def handle_info({:stdout, _, _}, %{debounce: nil, viewers_active?: true} = state),
     do: {:noreply, %{state | debounce: Process.send_after(self(), :watch_events, 250)}}
 
-  def handle_info(:watch_events, %{viewers_active?: true} = state),
-    do: {:noreply, request_refresh(%{state | debounce: nil})}
+  def handle_info(:watch_events, %{viewers_active?: true, active?: true} = state) do
+    {:noreply,
+     request_active_refresh(%{state | debounce: nil, unchanged_polls: 0, force_publish?: true})}
+  end
+
+  def handle_info(:watch_events, %{viewers_active?: true, active?: false} = state) do
+    HostPoller.request_refresh(state.workspace.host_id, state.workspace.id)
+    {:noreply, %{state | debounce: nil}}
+  end
 
   def handle_info(:watch_events, state), do: {:noreply, %{state | debounce: nil}}
   def handle_info(_, state), do: {:noreply, state}
 
   @impl true
   def terminate(_, state) do
+    HostPoller.unregister(state.workspace.host_id, state.workspace.id)
     if state.task, do: Task.shutdown(state.task, :brutal_kill)
     if state.watcher, do: :exec.stop(elem(state.watcher, 0))
     :ok
   end
 
-  defp request_refresh(state) do
+  defp request_active_refresh(state) do
     workspace = state.workspace
 
     case HostConnection.backend(workspace.host_id) do
@@ -170,11 +241,26 @@ defmodule Workpane.WorkspaceServer do
     end
   end
 
+  defp maybe_start_local_watch(state) do
+    case HostConnection.backend(state.workspace.host_id) do
+      {:ok, host, _roots, caps, _generation} -> maybe_watch(state, host, caps)
+      _ -> state
+    end
+  end
+
   defp refresh_status(host, roots, workspace) do
     with root when is_binary(root) <- Enum.find(roots, &PathScope.within?(workspace.root, &1)),
          {:ok, path} <- Files.directory(host, root, PathScope.relative_to(workspace.root, root)),
          true <- path == workspace.root do
-      if workspace.kind == :git, do: Git.status(host, workspace.root), else: {:ok, nil}
+      if workspace.kind == :git do
+        Git.status(host, workspace.root,
+          snapshot_worktree: true,
+          untracked: :all,
+          priority: :high
+        )
+      else
+        {:ok, nil}
+      end
     else
       {:error, _} = error -> error
       _ -> Error.result(:outside_root)
@@ -185,15 +271,38 @@ defmodule Workpane.WorkspaceServer do
     case HostConnection.backend(state.workspace.host_id) do
       {:ok, _, _, _, generation} when generation == state.generation ->
         git = if status, do: Map.drop(Map.from_struct(status), [:entries, :worktree_tree])
+        now = DateTime.utc_now(:second)
 
-        publish(%{state | git_status: status}, %{
-          state: :ready,
-          git: git,
-          checked_at: DateTime.utc_now(:second)
-        })
+        unchanged? =
+          not state.force_publish? and state.snapshot.state == :ready and
+            state.git_status == status
+
+        if unchanged? do
+          %{
+            state
+            | unchanged_polls: min(state.unchanged_polls + 1, 10),
+              snapshot: Map.put(state.snapshot, :checked_at, now)
+          }
+        else
+          publish(%{state | git_status: status, unchanged_polls: 0, force_publish?: false}, %{
+            state: :ready,
+            git: git,
+            checked_at: now
+          })
+        end
 
       _ ->
-        mark_stale(state, :disconnected)
+        mark_stale(%{state | force_publish?: false}, :disconnected)
+    end
+  end
+
+  defp apply_result(state, {:error, %Error{code: :busy}}) do
+    if state.snapshot.state == :ready do
+      if state.active?,
+        do: schedule(state, @busy_retry_min + :rand.uniform(@busy_retry_jitter)),
+        else: state
+    else
+      mark_stale(state, :busy)
     end
   end
 
@@ -211,13 +320,20 @@ defmodule Workpane.WorkspaceServer do
   end
 
   defp schedule(state, delay) do
-    if state.tick, do: Process.cancel_timer(elem(state.tick, 0))
+    state = cancel_tick(state)
     token = make_ref()
     %{state | tick: {Process.send_after(self(), {:tick, token}, delay), token}}
   end
 
+  defp cancel_tick(%{tick: {ref, _}} = state) do
+    Process.cancel_timer(ref)
+    %{state | tick: nil}
+  end
+
+  defp cancel_tick(state), do: state
+
   defp pause_monitoring(state) do
-    if state.tick, do: Process.cancel_timer(elem(state.tick, 0))
+    state = cancel_tick(state)
     if state.debounce, do: Process.cancel_timer(state.debounce)
 
     if state.watcher do
@@ -226,12 +342,16 @@ defmodule Workpane.WorkspaceServer do
       :exec.stop(pid)
     end
 
-    %{state | tick: nil, debounce: nil, watcher: nil}
+    %{state | debounce: nil, watcher: nil}
   end
 
   defp active?(id), do: match?(%{id: ^id}, Workspaces.active())
-  defp interval(%{active?: true}), do: @active_interval
-  defp interval(_), do: @background_interval
+
+  defp active_interval(%{watcher: watcher, unchanged_polls: n})
+       when not is_nil(watcher) and n >= 1,
+       do: @active_watch_interval
+
+  defp active_interval(_), do: @active_interval
 
   defp maybe_watch(%{watcher: nil, workspace: workspace} = state, :local, %{inotify?: true}) do
     path = System.find_executable("inotifywait")

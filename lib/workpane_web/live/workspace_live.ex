@@ -441,18 +441,22 @@ defmodule WorkpaneWeb.WorkspaceLive do
   def handle_info({:host_changed, _}, socket), do: {:noreply, refresh_hosts(socket)}
 
   def handle_info({:workspace_snapshot, id, snapshot}, socket) do
+    previous_revision = get_in(socket.assigns.snapshots, [id, :revision])
+    previous_git = socket.assigns.git_status
     socket = update(socket, :snapshots, &Map.put(&1, id, snapshot))
 
     if match?(%{id: ^id}, socket.assigns.active) do
-      socket = assign(socket, :git_status, WorkspaceServer.git_status(id))
+      git_status = WorkspaceServer.git_status(id)
+      socket = assign(socket, :git_status, git_status)
 
       socket =
-        if snapshot.state == :ready do
+        if snapshot.state == :ready and
+             (previous_revision != snapshot[:revision] or is_nil(previous_git)) do
           socket = socket |> refresh_history() |> maybe_check_git_flow()
 
           if socket.assigns.review_loading?,
             do: socket,
-            else: socket |> restore_review() |> refresh_review()
+            else: socket |> restore_review() |> refresh_review(previous_git)
         else
           socket
         end
@@ -1090,9 +1094,12 @@ defmodule WorkpaneWeb.WorkspaceLive do
     |> run_review(request)
   end
 
-  defp refresh_review(%{assigns: %{review_loading?: true}} = socket), do: socket
+  defp refresh_review(%{assigns: %{review_loading?: true}} = socket, _previous_git), do: socket
 
-  defp refresh_review(%{assigns: %{review: %{kind: :file} = review, git_status: git}} = socket)
+  defp refresh_review(
+         %{assigns: %{review: %{kind: :file} = review, git_status: git}} = socket,
+         previous_git
+       )
        when not is_nil(git) do
     case Enum.find(SourceControl.entries(git, review.side), &(&1.path == review.entry.path)) do
       nil ->
@@ -1106,11 +1113,17 @@ defmodule WorkpaneWeb.WorkspaceLive do
         )
 
       entry ->
-        run_review(socket, %{review | entry: entry})
+        staged_unchanged? =
+          review.side == :staged and review.status == :ready and entry == review.entry and
+            not is_nil(previous_git) and previous_git.head == git.head
+
+        if staged_unchanged?,
+          do: socket,
+          else: run_review(socket, %{review | entry: entry})
     end
   end
 
-  defp refresh_review(socket), do: socket
+  defp refresh_review(socket, _previous_git), do: socket
 
   defp run_review(socket, request) do
     workspace = socket.assigns.active

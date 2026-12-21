@@ -41,8 +41,13 @@ defmodule Workpane.Files do
   end
 
   def read_file(host, root, relative, limit \\ @read_limit) when limit in 1..@read_limit do
-    with {:ok, path} <- PathScope.resolve(host, root, relative),
-         {:ok, %{type: :regular, size: size}} <- stat_absolute(host, path),
+    with {:ok, path} <- PathScope.resolve(host, root, relative) do
+      read_resolved(host, path, limit)
+    end
+  end
+
+  def read_resolved(host, path, limit \\ @read_limit) when limit in 1..@read_limit do
+    with {:ok, %{type: :regular, size: size}} <- stat_absolute(host, path),
          true <- size <= limit do
       read_absolute(host, path, limit)
     else

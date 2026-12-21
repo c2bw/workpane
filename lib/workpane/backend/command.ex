@@ -72,6 +72,86 @@ defmodule Workpane.Backend.Command do
     {:ok, ["sh", "-c", script]}
   end
 
+  # Read-only digest of dirty worktree paths without touching /tmp or .git/index.
+  defp executable(:git_worktree_digest, paths) when is_list(paths) and paths != [] do
+    script = ~S"""
+    for p in "$@"; do
+      printf 'E\0%s\0' "$p"
+      if [ -L "$p" ]; then
+        printf 'L\0'
+        readlink -z -- "$p" || exit 2
+      elif [ -f "$p" ]; then
+        printf 'F\0'
+        stat --printf='%f\0' -- "$p" || exit 2
+        git hash-object -- "$p" | tr -d '\n' || exit 2
+        printf '\0'
+      elif [ -d "$p" ]; then
+        exit 2
+      elif [ -e "$p" ]; then
+        printf 'O\0'
+        stat --printf='%f\0' -- "$p" || exit 2
+      else
+        printf 'M\0'
+      fi
+    done
+    """
+
+    {:ok, ["sh", "-c", script, "workpane-digest" | paths]}
+  end
+
+  # Batched workspace status check over multiple workspaces in one host command.
+  # Args: [sentinel, id1, allowed_root1, workspace_root1, mode1, ...]
+  defp executable(:batch_workspace_status, [sentinel | rest])
+       when is_binary(sentinel) and byte_size(sentinel) in 16..64 and rest != [] and
+              rem(length(rest), 4) == 0 do
+    script = ~S"""
+    sentinel="$1"
+    shift
+    while [ "$#" -ge 4 ]; do
+      id="$1"
+      allowed="$2"
+      ws="$3"
+      mode="$4"
+      shift 4
+      printf '%s\0%s\0' "$sentinel" "$id"
+      if ar=$(realpath -e -- "$allowed" 2>/dev/null && printf x); then :; else printf 'ERR\0not_found\0'; continue; fi
+      if wr=$(realpath -e -- "$ws" 2>/dev/null && printf x); then :; else printf 'ERR\0not_found\0'; continue; fi
+      expected_ar=$(printf '%s\nx' "$allowed")
+      expected_wr=$(printf '%s\nx' "$ws")
+      if [ "$ar" != "$expected_ar" ] || [ "$wr" != "$expected_wr" ] || [ ! -d "$ws" ]; then
+        printf 'ERR\0outside_root\0'
+        continue
+      fi
+      case "$ws" in
+        */.git|*/.git/*)
+          printf 'ERR\0outside_root\0'
+          continue
+          ;;
+      esac
+      case "$ws" in
+        "$allowed"|"$allowed"/*) ;;
+        *)
+          if [ "$allowed" != "/" ]; then
+            printf 'ERR\0outside_root\0'
+            continue
+          fi
+          ;;
+      esac
+      if [ "$mode" = "folder" ]; then
+        printf 'OK_FOLDER\0'
+      else
+        printf 'OK_GIT\0'
+        git -C "$ws" --no-pager -c color.ui=false status --porcelain=v2 --branch -z "--untracked-files=$mode" 2>/dev/null
+        rc=$?
+        printf '%s_END\0%d\0' "$sentinel" "$rc"
+      fi
+    done
+    printf '%s_EOF\0' "$sentinel"
+    """
+
+    {:ok, ["sh", "-c", script, "workpane-batch", sentinel | rest]}
+  end
+
   defp executable(:list, []),
     do: {:ok, ["find", "-P", ".", "-mindepth", "1", "-maxdepth", "1", "-printf", "%y\\0%f\\0"]}
 

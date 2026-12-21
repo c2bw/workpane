@@ -5,6 +5,9 @@ defmodule Workpane.Backend do
   @type result(value) :: {:ok, value} | {:error, Error.t()}
   @type operation ::
           :git
+          | :git_worktree_tree
+          | :git_worktree_digest
+          | :batch_workspace_status
           | :realpath
           | :temporary_file
           | :remove_temp
@@ -18,7 +21,9 @@ defmodule Workpane.Backend do
   @type run_options :: [
           timeout: pos_integer(),
           output_limit: pos_integer(),
-          mutation: boolean()
+          mutation: boolean(),
+          priority: :high | :low,
+          queue_timeout: non_neg_integer()
         ]
 
   @callback run(
