@@ -2,24 +2,49 @@ import { basicSetup, EditorView } from "codemirror";
 import { Compartment, EditorState } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
-import { indentUnit } from "@codemirror/language";
+import { indentUnit, StreamLanguage } from "@codemirror/language";
 
 const pending = new Map();
 const byteLimit = 2 * 1024 * 1024;
 const nonce = () => document.querySelector("meta[name='csp-nonce']")?.content || "";
 
 async function language(path) {
-  const extension = path.split(".").at(-1).toLowerCase();
+  const filename = path.split("/").at(-1).toLowerCase();
+  if (filename === "dockerfile" || filename.startsWith("dockerfile.") || filename.endsWith(".dockerfile")) {
+    const { dockerFile } = await import("@codemirror/legacy-modes/mode/dockerfile");
+    return StreamLanguage.define(dockerFile);
+  }
+  const extension = filename.includes(".") ? filename.split(".").at(-1) : "";
   switch (extension) {
-    case "js": case "jsx": case "ts": case "tsx": {
+    case "ex": case "exs": return (await import("codemirror-lang-elixir")).elixir();
+    case "js": case "mjs": case "cjs": case "jsx": case "ts": case "mts": case "tsx": {
       const { javascript } = await import("@codemirror/lang-javascript");
-      return javascript({ jsx: extension.endsWith("x"), typescript: extension.startsWith("ts") });
+      return javascript({ jsx: extension.endsWith("x"), typescript: extension.includes("ts") });
     }
-    case "json": return (await import("@codemirror/lang-json")).json();
-    case "css": return (await import("@codemirror/lang-css")).css();
-    case "html": return (await import("@codemirror/lang-html")).html();
-    case "md": return (await import("@codemirror/lang-markdown")).markdown();
+    case "json": case "jsonc": return (await import("@codemirror/lang-json")).json();
+    case "css": case "scss": return (await import("@codemirror/lang-css")).css();
+    case "html": case "htm": case "heex": case "xml": case "svg":
+      return (await import("@codemirror/lang-html")).html();
+    case "md": case "markdown": return (await import("@codemirror/lang-markdown")).markdown();
     case "py": return (await import("@codemirror/lang-python")).python();
+    case "yml": case "yaml": return (await import("@codemirror/lang-yaml")).yaml();
+    case "sql": return (await import("@codemirror/lang-sql")).sql();
+    case "rs": return (await import("@codemirror/lang-rust")).rust();
+    case "go": return (await import("@codemirror/lang-go")).go();
+    case "c": case "h": case "cc": case "cpp": case "cxx": case "hpp":
+      return (await import("@codemirror/lang-cpp")).cpp();
+    case "sh": case "bash": case "zsh": {
+      const { shell } = await import("@codemirror/legacy-modes/mode/shell");
+      return StreamLanguage.define(shell);
+    }
+    case "toml": {
+      const { toml } = await import("@codemirror/legacy-modes/mode/toml");
+      return StreamLanguage.define(toml);
+    }
+    case "erl": case "hrl": {
+      const { erlang } = await import("@codemirror/legacy-modes/mode/erlang");
+      return StreamLanguage.define(erlang);
+    }
     default: return [];
   }
 }

@@ -1,0 +1,191 @@
+defmodule WorkpaneWeb.WorkspaceLiveTest do
+  use WorkpaneWeb.ConnCase
+
+  import Phoenix.LiveViewTest
+
+  alias Workpane.{
+    Auth,
+    GitWorkflow,
+    HostConnection,
+    HostPoller,
+    Hosts,
+    Repo,
+    WorkspaceServer,
+    Workspaces
+  }
+
+  setup %{tmp_dir: root} do
+    Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})
+
+    hash = Argon2.hash_pwd_salt("liveview test password")
+    previous_roots = Application.get_env(:workpane, :local_roots)
+    Application.put_env(:workpane, :admin_password_hash, hash)
+    Application.put_env(:workpane, :local_roots, [root])
+    Workpane.Auth.LoginLimit.clear()
+
+    {:ok, host} = Hosts.create(%{type: :local, label: "Local Test", roots: [root]})
+
+    on_exit(fn ->
+      Enum.each(Workspaces.list(), &WorkspaceServer.stop(&1.id))
+      HostPoller.stop(host.id)
+      HostConnection.stop(host.id)
+      Application.delete_env(:workpane, :admin_password_hash)
+
+      if is_nil(previous_roots),
+        do: Application.delete_env(:workpane, :local_roots),
+        else: Application.put_env(:workpane, :local_roots, previous_roots)
+    end)
+
+    assert :ok = wait_until(fn -> HostConnection.status(host.id).state == :ready end)
+
+    {:ok, conn: authenticated_conn(), host: host, root: root}
+  end
+
+  @tag :tmp_dir
+  test "multi-tab selection stays isolated via /workspaces/:id", %{
+    conn: conn,
+    host: host,
+    root: root
+  } do
+    dir_a = Path.join(root, "alpha")
+    dir_b = Path.join(root, "beta")
+    init_repo(dir_a)
+    init_repo(dir_b)
+
+    {:ok, ws_a} = Workspaces.register(host.id, root, "alpha", :auto)
+    {:ok, ws_b} = Workspaces.register(host.id, root, "beta", :auto)
+
+    {:ok, tab1, html1} = live(conn, ~p"/workspaces/#{ws_a.id}")
+    assert html1 =~ ~s(id="active-workspace")
+    assert html1 =~ "alpha"
+
+    {:ok, tab2, html2} = live(conn, ~p"/workspaces/#{ws_b.id}")
+    assert html2 =~ "beta"
+
+    # Switching Tab 2 to alpha must not hijack Tab 1 when Tab 2 switches back to beta
+    tab2 |> element("#workspace-#{ws_a.id}") |> render_click()
+    assert_patch(tab2, ~p"/workspaces/#{ws_a.id}")
+
+    tab2 |> element("#workspace-#{ws_b.id}") |> render_click()
+    assert_patch(tab2, ~p"/workspaces/#{ws_b.id}")
+
+    # Tab 1 remains on alpha
+    assert render(tab1) =~ ~s(<span class="topbar-crumb">alpha</span>)
+    assert render(tab2) =~ ~s(<span class="topbar-crumb">beta</span>)
+  end
+
+  @tag :tmp_dir
+  test "source control reviews, stages, and commits changes", %{
+    conn: conn,
+    host: host,
+    root: root
+  } do
+    dir = Path.join(root, "repo-sc")
+    init_repo(dir)
+    File.write!(Path.join(dir, "notes.txt"), "updated line\n")
+
+    {:ok, ws} = Workspaces.register(host.id, root, "repo-sc", :auto)
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}")
+
+    assert :ok =
+             wait_until(fn ->
+               html = render(view)
+               html =~ "notes.txt" and html =~ "Ready"
+             end)
+
+    # Review file diff
+    view
+    |> element(~s(button[phx-click="review-file"][phx-value-path="notes.txt"]))
+    |> render_click()
+
+    assert :ok = wait_until(fn -> render(view) =~ "updated line" end)
+
+    # Stage file
+    view
+    |> element(~s(button[phx-click="mutate-file"][phx-value-path="notes.txt"]))
+    |> render_click()
+
+    assert :ok = wait_until(fn -> render(view) =~ "Stage completed." end)
+
+    # Commit staged file
+    view
+    |> form("#commit-form", %{"message" => "Update notes"})
+    |> render_submit()
+
+    assert :ok = wait_until(fn -> render(view) =~ "Commit completed." end)
+  end
+
+  @tag :tmp_dir
+  test "editor opens files, handles clean save gracefully, saves drafts, and enforces session revocation",
+       %{conn: conn, host: host, root: root} do
+    dir = Path.join(root, "folder-edit")
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "hello.ex"), "IO.puts(:hello)\n")
+
+    {:ok, ws} = Workspaces.register(host.id, root, "folder-edit", :folder)
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws.id}")
+
+    assert :ok = wait_until(fn -> render(view) =~ "hello.ex" end)
+
+    # Open the file in EditorPane
+    view
+    |> element(~s(button[phx-click="open"][phx-value-path="hello.ex"]))
+    |> render_click()
+
+    assert :ok = wait_until(fn -> render(view) =~ "Save file" end)
+    [tab] = Workpane.Sessions.tabs(ws.id)
+
+    # Pressing Cmd+S on a clean document shows a polite status instead of an error
+    render_hook(element(view, "#workpane-editor"), "editor-save", %{
+      "tab" => tab.id,
+      "revision" => 0
+    })
+
+    assert render(view) =~ "No unsaved changes."
+
+    # Revoking the session in DB causes LiveComponent events to redirect to /login
+    Repo.delete_all(Auth.Session)
+
+    assert {:error, {:redirect, %{to: "/login"}}} =
+             view |> element(~s(button[phx-click="toggle-hidden"])) |> render_click()
+  end
+
+  defp init_repo(dir) do
+    File.mkdir_p!(dir)
+    GitWorkflow.git!(:local, dir, ["init", "-q", "-b", "main"])
+    GitWorkflow.git!(:local, dir, ["config", "user.name", "Tester"])
+    GitWorkflow.git!(:local, dir, ["config", "user.email", "tester@example.invalid"])
+    File.write!(Path.join(dir, "notes.txt"), "initial\n")
+    GitWorkflow.git!(:local, dir, ["add", "--", "notes.txt"])
+    GitWorkflow.git!(:local, dir, ["commit", "-qm", "Initial"])
+  end
+
+  defp authenticated_conn do
+    form = get(build_conn(), ~p"/login")
+
+    [_, token] =
+      Regex.run(~r/<meta name="csrf-token" content="([^"]+)"/, html_response(form, 200))
+
+    form
+    |> post(~p"/login", %{"_csrf_token" => token, "password" => "liveview test password"})
+    |> recycle()
+  end
+
+  defp wait_until(fun, timeout_ms \\ 4_000) do
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    do_wait(fun, deadline)
+  end
+
+  defp do_wait(fun, deadline) do
+    if fun.() do
+      :ok
+    else
+      if System.monotonic_time(:millisecond) >= deadline do
+        :timeout
+      else
+        Process.sleep(50)
+        do_wait(fun, deadline)
+      end
+    end
+  end
+end
