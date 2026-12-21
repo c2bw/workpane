@@ -291,10 +291,14 @@ export const WorkpaneEditor = {
     this.positionTimer = setTimeout(() => {
       if (!this.current || !this.view) return;
       const { anchor, head } = this.view.state.selection.main;
+      const scroll = Math.round(this.view.scrollDOM.scrollTop);
+      const key = `${this.current.tab}:${anchor}:${head}:${scroll}`;
+      if (this.lastPositionKey === key) return;
+      this.lastPositionKey = key;
       this.pushEventTo(this.el, "editor-position", {
-        tab: this.current.tab, anchor, head, scroll: Math.round(this.view.scrollDOM.scrollTop),
+        tab: this.current.tab, anchor, head, scroll,
       });
-    }, 350);
+    }, 1800);
   },
 
   recovery(text) {

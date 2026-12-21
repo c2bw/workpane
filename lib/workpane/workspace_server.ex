@@ -177,6 +177,11 @@ defmodule Workpane.WorkspaceServer do
   end
 
   def handle_info({:poll_result, generation, result}, %{active?: false} = state) do
+    state =
+      if match?({:ok, _}, result) and state.viewers_active? and is_nil(state.watcher),
+        do: maybe_start_local_watch(state),
+        else: state
+
     {:noreply, apply_result(%{state | generation: generation}, result)}
   end
 

@@ -38,7 +38,15 @@ defmodule Workpane.Editor.WriteTest do
     assert File.read!(absolute) == <<239, 187, 191>> <> "second\r\n"
     assert Bitwise.band(File.stat!(absolute).mode, 0o777) == 0o750
     assert File.ls!(root) == [path]
-    assert {:error, %Error{code: :unsupported}} = Text.decode("mixed\r\nline\n")
+
+    assert {:error, %Error{code: :unsupported, detail: :mixed_line_endings}} =
+             Text.decode("mixed\r\nline\n")
+
+    assert {:error, %Error{code: :unsupported, detail: :mixed_line_endings}} =
+             Text.decode("bare\rcarriage")
+
+    assert {:ok, %{text: "a\nb\n", eol: :lf, bom?: false}} = Text.decode("a\nb\n")
+    assert {:ok, %{text: "a\nb\n", eol: :crlf, bom?: false}} = Text.decode("a\r\nb\r\n")
   end
 
   @tag :tmp_dir

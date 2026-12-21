@@ -24,7 +24,8 @@ defmodule Workpane.Backend.SSH do
         silently_accept_hosts: false,
         save_accepted_host: false,
         connect_timeout: timeout,
-        idle_time: :infinity
+        idle_time: :infinity,
+        alive: %{count_max: 3, interval: 30_000}
       ]
 
       options =

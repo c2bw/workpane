@@ -54,6 +54,37 @@ defmodule WorkpaneWeb.HostsLive do
     {:noreply, assign(socket, :notice, nil)}
   end
 
+  def handle_event("delete", %{"id" => id}, socket) do
+    case id |> parse_id() |> find_host(socket.assigns.hosts) do
+      nil ->
+        {:noreply, assign(socket, :notice, "This host is unavailable.")}
+
+      host ->
+        case Hosts.delete(host) do
+          {:ok, _} ->
+            socket = refresh_hosts(socket)
+
+            socket =
+              if socket.assigns.editing && socket.assigns.editing.id == host.id,
+                do: edit(socket, %Host{type: :local, roots: Hosts.local_roots()}),
+                else: socket
+
+            {:noreply, assign(socket, :notice, "Host removed.")}
+
+          {:error, %Workpane.Backend.Error{code: :conflict}} ->
+            {:noreply,
+             assign(
+               socket,
+               :notice,
+               "Remove all workspaces registered on this host before removing it."
+             )}
+
+          {:error, _} ->
+            {:noreply, assign(socket, :notice, "This host could not be removed.")}
+        end
+    end
+  end
+
   def handle_event("approve", %{"_id" => id, "fingerprint" => fingerprint}, socket) do
     result = HostConnection.approve(parse_id(id), String.trim(fingerprint))
 
@@ -161,6 +192,15 @@ defmodule WorkpaneWeb.HostsLive do
                 >
                   <.icon name="refresh" class="icon" />
                   <span>Test connection</span>
+                </button>
+                <button
+                  type="button"
+                  class="secondary btn-sm btn-danger"
+                  phx-click="delete"
+                  phx-value-id={host.id}
+                  data-confirm="Remove this host profile?"
+                >
+                  Remove
                 </button>
               </div>
               <.form

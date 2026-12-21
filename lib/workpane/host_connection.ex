@@ -22,6 +22,17 @@ defmodule Workpane.HostConnection do
     with {:ok, pid} <- ensure_started(host), do: GenServer.cast(pid, {:reload, host})
   end
 
+  def stop(id) do
+    result =
+      case Registry.lookup(Workpane.HostRegistry, id) do
+        [{pid, _}] -> DynamicSupervisor.terminate_child(Workpane.HostSupervisor, pid)
+        [] -> :ok
+      end
+
+    Phoenix.PubSub.broadcast(PubSub, @topic, {:host_changed, id})
+    result
+  end
+
   def status(id), do: lookup(id, :status, %{state: :disconnected})
   def backend(id), do: lookup(id, :backend, Error.result(:disconnected))
   def retry(id), do: lookup(id, :retry, Error.result(:disconnected))

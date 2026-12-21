@@ -46,6 +46,13 @@ defmodule Workpane.HostPoller do
     cast(host_id, {:unregister, workspace_id})
   end
 
+  def stop(host_id) do
+    case Registry.lookup(Workpane.HostPollerRegistry, host_id) do
+      [{pid, _}] -> DynamicSupervisor.terminate_child(Workpane.HostPollerSupervisor, pid)
+      [] -> :ok
+    end
+  end
+
   def start_link(host_id) do
     GenServer.start_link(__MODULE__, host_id,
       name: {:via, Registry, {Workpane.HostPollerRegistry, host_id}}

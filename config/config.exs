@@ -31,7 +31,13 @@ config :logger, :default_formatter,
 config :phoenix, :json_library, Jason
 config :phoenix, :filter_parameters, {:keep, []}
 
-config :workpane, Workpane.Repo, journal_mode: :wal, busy_timeout: 5_000, pool_size: 4, log: false
+config :workpane, Workpane.Repo,
+  journal_mode: :wal,
+  synchronous: :normal,
+  temp_store: :memory,
+  busy_timeout: 5_000,
+  pool_size: 4,
+  log: false
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

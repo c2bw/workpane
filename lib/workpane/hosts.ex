@@ -2,10 +2,11 @@ defmodule Workpane.Hosts do
   @moduledoc "Persists host profiles and resolves explicitly configured credentials."
   import Ecto.Query
 
-  alias Workpane.{HostConnection, Repo}
+  alias Workpane.{HostConnection, HostPoller, Repo}
   alias Workpane.Backend.{Error, PathScope}
   alias Workpane.Backend.SSH.{Target, Trust}
   alias Workpane.Hosts.Host
+  alias Workpane.Workspaces.Workspace
 
   def list, do: Repo.all(from h in Host, order_by: [asc: h.label, asc: h.id])
   def get(id), do: Repo.get(Host, id)
@@ -21,6 +22,23 @@ defmodule Workpane.Hosts do
     with {:ok, updated} <- host |> Host.changeset(attrs) |> Repo.update() do
       HostConnection.reload(updated)
       {:ok, updated}
+    end
+  end
+
+  def delete(%Host{} = host) do
+    result =
+      Repo.transact(fn ->
+        if Repo.exists?(from w in Workspace, where: w.host_id == ^host.id) do
+          Error.result(:conflict)
+        else
+          Repo.delete(host)
+        end
+      end)
+
+    with {:ok, deleted} <- result do
+      HostPoller.stop(host.id)
+      HostConnection.stop(host.id)
+      {:ok, deleted}
     end
   end
 

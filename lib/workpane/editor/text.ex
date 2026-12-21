@@ -14,18 +14,16 @@ defmodule Workpane.Editor.Text do
       end
 
     if String.valid?(body) and :binary.match(body, <<0>>) == :nomatch do
-      stripped = :binary.replace(body, "\r\n", "", [:global])
-      crlf? = byte_size(stripped) != byte_size(body)
+      case classify_eol(body) do
+        :lf ->
+          {:ok, %{text: body, eol: :lf, bom?: bom?}}
 
-      if String.contains?(stripped, "\r") or (crlf? and String.contains?(stripped, "\n")),
-        do: Error.result(:unsupported, :mixed_line_endings),
-        else:
-          {:ok,
-           %{
-             text: String.replace(body, "\r\n", "\n"),
-             eol: if(crlf?, do: :crlf, else: :lf),
-             bom?: bom?
-           }}
+        :crlf ->
+          {:ok, %{text: String.replace(body, "\r\n", "\n"), eol: :crlf, bom?: bom?}}
+
+        :mixed ->
+          Error.result(:unsupported, :mixed_line_endings)
+      end
     else
       Error.result(:unsupported, :binary)
     end
@@ -42,4 +40,17 @@ defmodule Workpane.Editor.Text do
   end
 
   def encode(_, _), do: Error.result(:too_large)
+
+  defp classify_eol(body) do
+    case :binary.matches(body, "\r") do
+      [] ->
+        :lf
+
+      cr_matches ->
+        cr_count = length(cr_matches)
+        crlf_count = body |> :binary.matches("\r\n") |> length()
+        lf_count = body |> :binary.matches("\n") |> length()
+        if cr_count == crlf_count and lf_count == crlf_count, do: :crlf, else: :mixed
+    end
+  end
 end
