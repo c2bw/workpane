@@ -829,6 +829,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
               workspace={@active}
               snapshot={Map.get(@snapshots, @active.id, %{})}
               explorer?={@panel == :explorer or @active.kind == :folder}
+              admin_token={@admin_token}
             />
             <div
               :if={@active.kind == :git && @panel == :git}

@@ -2,12 +2,16 @@ defmodule WorkpaneWeb.EditorPane do
   use WorkpaneWeb, :live_component
   alias Workpane.{Editor, Files, Sessions, Workspaces}
   alias Workpane.Backend.{Error, PathScope}
+  alias WorkpaneWeb.AdminAuth
   import WorkpaneWeb.Icons
 
   @impl true
   def update(%{intent: {:open, path}}, socket), do: {:ok, open_tab(socket, path)}
 
-  def update(%{id: id, workspace: workspace, snapshot: snapshot, explorer?: explorer?}, socket) do
+  def update(
+        %{id: id, workspace: workspace, snapshot: snapshot, explorer?: explorer?} = assigns,
+        socket
+      ) do
     previous = socket.assigns[:workspace]
     previous_revision = socket.assigns[:snapshot_revision]
     previously_ready? = socket.assigns[:ready?]
@@ -19,6 +23,7 @@ defmodule WorkpaneWeb.EditorPane do
         workspace: workspace,
         snapshot_revision: revision,
         explorer?: explorer?,
+        admin_token: Map.get(assigns, :admin_token, socket.assigns[:admin_token]),
         ready?: snapshot[:state] == :ready
       )
 
@@ -50,11 +55,19 @@ defmodule WorkpaneWeb.EditorPane do
   end
 
   @impl true
-  def handle_event("editor-ready", _, socket), do: {:noreply, load_browser(socket)}
+  def handle_event(event, params, socket) do
+    if AdminAuth.verify_session(socket.assigns[:admin_token]) do
+      do_handle_event(event, params, socket)
+    else
+      {:noreply, redirect(socket, to: "/login")}
+    end
+  end
 
-  def handle_event("open", %{"path" => path}, socket), do: {:noreply, open_tab(socket, path)}
+  defp do_handle_event("editor-ready", _, socket), do: {:noreply, load_browser(socket)}
 
-  def handle_event("select-tab", %{"id" => id}, socket) do
+  defp do_handle_event("open", %{"path" => path}, socket), do: {:noreply, open_tab(socket, path)}
+
+  defp do_handle_event("select-tab", %{"id" => id}, socket) do
     if tab = tab(socket, id) do
       Sessions.select_tab(tab)
       {:noreply, load_tab(socket, tab)}
@@ -63,13 +76,13 @@ defmodule WorkpaneWeb.EditorPane do
     end
   end
 
-  def handle_event("close-tab", %{"id" => id}, socket),
+  defp do_handle_event("close-tab", %{"id" => id}, socket),
     do: {:noreply, close_tab(socket, id, false)}
 
-  def handle_event("discard-tab", %{"id" => id}, socket),
+  defp do_handle_event("discard-tab", %{"id" => id}, socket),
     do: {:noreply, close_tab(socket, id, true)}
 
-  def handle_event("enter-directory", %{"name" => name}, socket) do
+  defp do_handle_event("enter-directory", %{"name" => name}, socket) do
     listing = socket.assigns.listing
 
     if listing && Enum.any?(listing.entries, &(&1.name == name and &1.type == :directory)),
@@ -77,18 +90,18 @@ defmodule WorkpaneWeb.EditorPane do
       else: {:noreply, socket}
   end
 
-  def handle_event("up-directory", _, socket) do
+  defp do_handle_event("up-directory", _, socket) do
     path = socket.assigns.directory |> Path.dirname()
     {:noreply, navigate(socket, if(path == ".", do: "", else: path))}
   end
 
-  def handle_event("toggle-hidden", _, socket),
+  defp do_handle_event("toggle-hidden", _, socket),
     do: {:noreply, update(socket, :show_hidden?, &(!&1))}
 
-  def handle_event("refresh-directory", _, socket), do: {:noreply, list_directory(socket)}
+  defp do_handle_event("refresh-directory", _, socket), do: {:noreply, list_directory(socket)}
 
-  def handle_event("discover", %{"query" => query, "scope" => scope}, socket)
-      when is_binary(query) and byte_size(query) in 1..256 do
+  defp do_handle_event("discover", %{"query" => query, "scope" => scope}, socket)
+       when is_binary(query) and byte_size(query) in 1..256 do
     workspace = socket.assigns.workspace
 
     {:noreply,
@@ -104,11 +117,11 @@ defmodule WorkpaneWeb.EditorPane do
      end)}
   end
 
-  def handle_event("clear-search", _, socket),
+  defp do_handle_event("clear-search", _, socket),
     do: {:noreply, socket |> cancel_async(:search) |> assign(:search, nil)}
 
-  def handle_event("create-entry", %{"name" => name, "kind" => kind}, socket)
-      when is_binary(name) and kind in ["file", "directory"] do
+  defp do_handle_event("create-entry", %{"name" => name, "kind" => kind}, socket)
+       when is_binary(name) and kind in ["file", "directory"] do
     workspace = socket.assigns.workspace
     path = relative(socket.assigns.directory, name)
     kind = if kind == "file", do: :file, else: :directory
@@ -123,8 +136,8 @@ defmodule WorkpaneWeb.EditorPane do
     end
   end
 
-  def handle_event("delete-entry", %{"path" => path}, socket)
-      when is_binary(path) and path != "" do
+  defp do_handle_event("delete-entry", %{"path" => path}, socket)
+       when is_binary(path) and path != "" do
     if socket.assigns.ready? do
       workspace = socket.assigns.workspace
 
@@ -137,11 +150,11 @@ defmodule WorkpaneWeb.EditorPane do
     end
   end
 
-  def handle_event(
-        "editor-draft",
-        %{"tab" => id, "base" => base, "revision" => revision, "text" => text},
-        socket
-      ) do
+  defp do_handle_event(
+         "editor-draft",
+         %{"tab" => id, "base" => base, "revision" => revision, "text" => text},
+         socket
+       ) do
     with %{tab: %{id: ^id}} = document <- socket.assigns.document,
          true <- base == token(document),
          {:ok, updated} <- Editor.put_draft(document, revision, text) do
@@ -159,11 +172,11 @@ defmodule WorkpaneWeb.EditorPane do
     end
   end
 
-  def handle_event(
-        "editor-position",
-        %{"tab" => id, "anchor" => anchor, "head" => head, "scroll" => scroll},
-        socket
-      ) do
+  defp do_handle_event(
+         "editor-position",
+         %{"tab" => id, "anchor" => anchor, "head" => head, "scroll" => scroll},
+         socket
+       ) do
     case socket.assigns.tab do
       %{id: ^id} = tab -> Sessions.position(tab, anchor, head, scroll)
       _ -> :ok
@@ -172,7 +185,7 @@ defmodule WorkpaneWeb.EditorPane do
     {:noreply, socket}
   end
 
-  def handle_event("editor-save", %{"tab" => id, "revision" => revision}, socket) do
+  defp do_handle_event("editor-save", %{"tab" => id, "revision" => revision}, socket) do
     case socket.assigns do
       %{
         document: %{tab: %{id: ^id} = tab, revision: ^revision, dirty?: true, conflict?: false},
@@ -185,6 +198,9 @@ defmodule WorkpaneWeb.EditorPane do
          |> assign(saving?: true, notice: "Saving to disk…")
          |> start_async(:save, fn -> Editor.save(workspace, tab, revision) end)}
 
+      %{document: %{tab: %{id: ^id}, dirty?: false}} ->
+        {:noreply, assign(socket, :notice, "No unsaved changes.")}
+
       _ ->
         {:noreply,
          assign(
@@ -195,8 +211,8 @@ defmodule WorkpaneWeb.EditorPane do
     end
   end
 
-  def handle_event("compare", _, %{assigns: %{document: %{disk: disk} = document}} = socket)
-      when not is_nil(disk) do
+  defp do_handle_event("compare", _, %{assigns: %{document: %{disk: disk} = document}} = socket)
+       when not is_nil(disk) do
     {:noreply,
      push_event(socket, "editor:compare", %{
        base: document.format.text,
@@ -205,29 +221,29 @@ defmodule WorkpaneWeb.EditorPane do
      })}
   end
 
-  def handle_event(
-        "rebase",
-        _,
-        %{assigns: %{document: %{conflict?: true} = document, workspace: workspace}} = socket
-      ) do
+  defp do_handle_event(
+         "rebase",
+         _,
+         %{assigns: %{document: %{conflict?: true} = document, workspace: workspace}} = socket
+       ) do
     {:noreply,
      socket
      |> assign(:notice, "Checking the disk version…")
      |> start_async(:rebase, fn -> Editor.rebase(workspace, document) end)}
   end
 
-  def handle_event(
-        "reload-disk",
-        _,
-        %{assigns: %{document: %{tab: tab, revision: revision}}} = socket
-      ) do
+  defp do_handle_event(
+         "reload-disk",
+         _,
+         %{assigns: %{document: %{tab: tab, revision: revision}}} = socket
+       ) do
     case Sessions.discard(tab, revision) do
       :ok -> {:noreply, load_tab(socket, tab)}
       {:error, _} -> {:noreply, assign(socket, :notice, message(:conflict))}
     end
   end
 
-  def handle_event(_, _, socket), do: {:noreply, socket}
+  defp do_handle_event(_, _, socket), do: {:noreply, socket}
 
   @impl true
   def handle_async(:list, {:ok, {:ok, listing}}, socket),

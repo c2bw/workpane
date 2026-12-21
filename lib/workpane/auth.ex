@@ -9,18 +9,34 @@ defmodule Workpane.Auth do
 
   def session_age, do: @session_age
 
-  def authenticate(password) when is_binary(password) and byte_size(password) in 1..1024 do
-    with :ok <- LoginLimit.attempt(),
-         hash when is_binary(hash) <- password_hash(),
-         true <- Argon2.verify_pass(password, hash) do
-      issue_session(hash)
-    else
-      {:error, :rate_limited} = error -> error
-      _ -> {:error, :invalid_credentials}
+  def authenticate(password, client_key \\ :global)
+
+  def authenticate(password, client_key)
+      when is_binary(password) and byte_size(password) in 1..1024 do
+    with :ok <- LoginLimit.check(client_key) do
+      case password_hash() do
+        hash when is_binary(hash) ->
+          if Argon2.verify_pass(password, hash) do
+            LoginLimit.reset(client_key)
+            issue_session(hash)
+          else
+            LoginLimit.record_failure(client_key)
+            {:error, :invalid_credentials}
+          end
+
+        _ ->
+          LoginLimit.record_failure(client_key)
+          {:error, :invalid_credentials}
+      end
     end
   end
 
-  def authenticate(_), do: {:error, :invalid_credentials}
+  def authenticate(_, client_key) do
+    with :ok <- LoginLimit.check(client_key) do
+      LoginLimit.record_failure(client_key)
+      {:error, :invalid_credentials}
+    end
+  end
 
   def valid?(token), do: not is_nil(expires_at(token))
 

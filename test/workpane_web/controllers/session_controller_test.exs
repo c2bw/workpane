@@ -6,7 +6,7 @@ defmodule WorkpaneWeb.SessionControllerTest do
   setup do
     hash = Argon2.hash_pwd_salt("a private test password")
     Application.put_env(:workpane, :admin_password_hash, hash)
-    :sys.replace_state(Workpane.Auth.LoginLimit, fn _ -> [] end)
+    Workpane.Auth.LoginLimit.clear()
     on_exit(fn -> Application.delete_env(:workpane, :admin_password_hash) end)
     :ok
   end
@@ -59,6 +59,17 @@ defmodule WorkpaneWeb.SessionControllerTest do
 
     assert html_response(post(recycle(form), ~p"/login", params), 429) =~
              "Too many sign-in attempts"
+
+    # A different client IP is not locked out by another client's failed attempts.
+    other_form = get(%{build_conn() | remote_ip: {10, 0, 0, 2}}, ~p"/login")
+
+    other_conn =
+      post(%{recycle(other_form) | remote_ip: {10, 0, 0, 2}}, ~p"/login", %{
+        "_csrf_token" => csrf_token(other_form),
+        "password" => "a private test password"
+      })
+
+    assert redirected_to(other_conn) == "/"
   end
 
   test "session cookie lasts 7 days and rolls forward on authenticated access" do

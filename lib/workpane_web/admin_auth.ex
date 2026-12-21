@@ -4,6 +4,8 @@ defmodule WorkpaneWeb.AdminAuth do
   import Phoenix.Controller
   alias Workpane.Auth
 
+  @touch_interval_ms 5 * 60 * 1_000
+
   def require_admin(conn, _) do
     if Auth.touch(get_session(conn, :admin_token)) do
       configure_session(conn, renew: true)
@@ -21,11 +23,16 @@ defmodule WorkpaneWeb.AdminAuth do
         else: Auth.expires_at(token)
 
     if expires_at do
+      if Phoenix.LiveView.connected?(socket) do
+        Process.put(:workpane_admin_touch, System.monotonic_time(:millisecond))
+      end
+
       socket =
         socket
+        |> Phoenix.Component.assign(:admin_token, token)
         |> Phoenix.LiveView.attach_hook(:admin_session, :handle_event, fn
           _, _, socket ->
-            if Auth.valid?(token),
+            if verify_session(token),
               do: {:cont, socket},
               else: {:halt, Phoenix.LiveView.redirect(socket, to: "/login")}
         end)
@@ -34,6 +41,25 @@ defmodule WorkpaneWeb.AdminAuth do
       {:cont, socket}
     else
       {:halt, Phoenix.LiveView.redirect(socket, to: "/login")}
+    end
+  end
+
+  @doc "Verifies the admin session for LiveView and LiveComponent events, sliding expiry periodically."
+  def verify_session(token) do
+    now = System.monotonic_time(:millisecond)
+    last_touch = Process.get(:workpane_admin_touch)
+
+    if is_integer(last_touch) and now - last_touch >= @touch_interval_ms do
+      case Auth.touch(token) do
+        nil ->
+          false
+
+        _new_expiry ->
+          Process.put(:workpane_admin_touch, now)
+          true
+      end
+    else
+      Auth.valid?(token)
     end
   end
 

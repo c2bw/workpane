@@ -10,7 +10,7 @@ defmodule WorkpaneWeb.SessionController do
   end
 
   def create(conn, params) do
-    case Auth.authenticate(params["password"]) do
+    case Auth.authenticate(params["password"], client_key(conn)) do
       {:ok, token} ->
         Auth.revoke(get_session(conn, :admin_token))
         Plug.CSRFProtection.delete_csrf_token()
@@ -37,4 +37,7 @@ defmodule WorkpaneWeb.SessionController do
     Plug.CSRFProtection.delete_csrf_token()
     conn |> configure_session(drop: true) |> redirect(to: ~p"/login")
   end
+
+  defp client_key(%{remote_ip: ip}) when is_tuple(ip), do: ip |> :inet.ntoa() |> to_string()
+  defp client_key(_), do: :global
 end
