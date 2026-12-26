@@ -143,10 +143,7 @@ export const WorkpaneEditor = {
     this.comparisons.className = "editor-comparisons";
     this.el.append(this.output, this.preview, this.status, this.comparisons);
     this.documents = [];
-    this.onSave = () => {
-      this.saveRequested = true;
-      this.flush();
-    };
+    this.onSave = () => this.requestSave();
     this.onFind = () => {
       if (!this.view) return;
       this.setPreview(false);
@@ -283,16 +280,32 @@ export const WorkpaneEditor = {
     this.draftTimer = setTimeout(() => this.flush(), 550);
   },
 
+  requestSave() {
+    this.saveRequested = true;
+    this.flush();
+  },
+
   flush() {
     const current = this.current;
-    if (!current || this.awaiting || this.oversize) return;
+    if (!current || this.oversize) return;
     const edit = pending.get(current.tab);
+    const inFlight = this.awaiting;
+    if (inFlight?.save && inFlight.edit === edit) this.saveRequested = false;
+    // A save must reach the server before any tab switch, so it may follow an unacknowledged
+    // autosave. The server handles them in order, and each draft advances the revision by one.
+    if (inFlight && (!this.saveRequested || inFlight.save)) return;
+
     if (edit?.base === current.base) {
-      this.awaiting = true;
+      const request = {
+        edit, save: Boolean(this.saveRequested), revision: inFlight ? inFlight.revision + 1 : current.revision,
+      };
+      this.awaiting = request;
+      this.saveRequested = false;
       this.pushEventTo(this.el, "editor-draft", {
-        tab: current.tab, base: current.base, revision: current.revision, text: edit.text,
+        tab: current.tab, base: current.base, revision: request.revision, text: edit.text, save: request.save,
       }, (reply) => {
-        this.awaiting = false;
+        const latest = this.awaiting === request;
+        if (latest) this.awaiting = null;
         if (this.current?.tab !== current.tab || this.current.base !== current.base) return;
         if (!reply.ok) {
           this.saveRequested = false;
@@ -301,11 +314,12 @@ export const WorkpaneEditor = {
           return;
         }
         this.current.revision = reply.revision;
+        if (!latest) return;
         if (pending.get(current.tab) === edit) pending.delete(current.tab);
         this.status.textContent = "";
         if (this.saveRequested || pending.has(current.tab)) this.flush();
       });
-    } else if (this.saveRequested && !edit) {
+    } else if (this.saveRequested && !edit && !inFlight) {
       this.saveRequested = false;
       this.pushEventTo(this.el, "editor-save", { tab: current.tab, revision: current.revision });
     }
@@ -371,7 +385,7 @@ export const WorkpaneEditor = {
 
   disconnected() {
     this.status.textContent = "Offline. Unacknowledged edits are kept in this tab.";
-    this.awaiting = false;
+    this.awaiting = null;
   },
 
   reconnected() {

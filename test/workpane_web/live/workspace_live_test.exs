@@ -150,6 +150,96 @@ defmodule WorkpaneWeb.WorkspaceLiveTest do
              view |> element(~s(button[phx-click="toggle-hidden"])) |> render_click()
   end
 
+  @tag :tmp_dir
+  test "saving a draft survives an immediate tab switch", %{conn: conn, host: host, root: root} do
+    dir = Path.join(root, "switching")
+    File.mkdir_p!(dir)
+    path_a = Path.join(dir, "a.txt")
+    path_b = Path.join(dir, "b.txt")
+    File.write!(path_a, "A original\n")
+    File.write!(path_b, "B original\n")
+
+    {:ok, ws} = Workspaces.register(host.id, root, "switching", :auto)
+    {:ok, view, _} = live(conn, ~p"/workspaces/#{ws.id}")
+    open_file(view, "b.txt")
+    open_file(view, "a.txt")
+
+    tabs = Map.new(Workpane.Sessions.tabs(ws.id), &{&1.path, &1})
+    tab_a = tabs["a.txt"]
+    tab_b = tabs["b.txt"]
+
+    # The client sends both events before it has seen the draft acknowledgement.
+    push_draft(view, tab_a, "A original\n", "A edited\n", true)
+    select_tab(view, tab_b)
+
+    assert :ok = wait_until(fn -> File.read!(path_a) == "A edited\n" end)
+    assert :ok = wait_until(fn -> is_nil(Workpane.Sessions.draft(tab_a.id)) end)
+    assert :ok = wait_until(fn -> has_element?(view, ".editor-surface h2", "b.txt") end)
+
+    # A plain draft of B stays a draft.
+    push_draft(view, tab_b, "B original\n", "B edited\n", false)
+    assert Workpane.Sessions.draft(tab_b.id).bytes == "B edited\n"
+    assert File.read!(path_b) == "B original\n"
+    assert has_element?(view, ".editor-surface h2", "b.txt")
+  end
+
+  @tag :tmp_dir
+  test "finishing a save leaves another open tab loaded", %{root: root} do
+    socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        saving?: true,
+        notice: nil,
+        tab: %{id: 2, path: "b.txt"},
+        document: %{tab: %{id: 2}, text: root}
+      }
+    }
+
+    saved = %{id: 1, path: "a.txt"}
+
+    for result <- [{:ok, "identity"}, Workpane.Backend.Error.result(:conflict)] do
+      {:noreply, updated} =
+        WorkpaneWeb.EditorPane.handle_async(:save, {:ok, {saved, result}}, socket)
+
+      assert updated.assigns.document == socket.assigns.document
+      refute updated.assigns.saving?
+      assert updated.assigns.notice =~ "a.txt"
+    end
+  end
+
+  defp open_file(view, path) do
+    button = ~s(button[phx-click="open"][phx-value-path="#{path}"])
+    assert :ok = wait_until(fn -> has_element?(view, button) end)
+    view |> element(button) |> render_click()
+    assert :ok = wait_until(fn -> has_element?(view, ".editor-surface h2", path) end)
+  end
+
+  defp select_tab(view, tab) do
+    view
+    |> element(~s(button[phx-click="select-tab"][phx-value-id="#{tab.id}"]))
+    |> render_click()
+  end
+
+  defp push_draft(view, tab, disk, text, save?) do
+    # Drain earlier loads so the base token belongs to this document.
+    render(view)
+    base = base_token(view, tab.id, disk)
+
+    render_hook(element(view, "#workpane-editor"), "editor-draft", %{
+      "tab" => tab.id,
+      "base" => base,
+      "revision" => 0,
+      "text" => text,
+      "save" => save?
+    })
+  end
+
+  defp base_token(view, id, text) do
+    render_hook(element(view, "#workpane-editor"), "editor-ready", %{})
+    assert_push_event(view, "editor:load", %{tab: ^id, text: ^text, base: base})
+    base
+  end
+
   defp init_repo(dir) do
     File.mkdir_p!(dir)
     GitWorkflow.git!(:local, dir, ["init", "-q", "-b", "main"])

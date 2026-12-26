@@ -28,6 +28,7 @@ mix compile --warnings-as-errors
 mix test
 npm --prefix assets ci
 npm --prefix assets run check
+npm --prefix assets test
 npm --prefix assets run build
 ```
 

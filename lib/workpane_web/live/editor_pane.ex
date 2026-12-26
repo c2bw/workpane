@@ -152,14 +152,17 @@ defmodule WorkpaneWeb.EditorPane do
 
   defp do_handle_event(
          "editor-draft",
-         %{"tab" => id, "base" => base, "revision" => revision, "text" => text},
+         %{"tab" => id, "base" => base, "revision" => revision, "text" => text} = params,
          socket
        ) do
     with %{tab: %{id: ^id}} = document <- socket.assigns.document,
          true <- base == token(document),
          {:ok, updated} <- Editor.put_draft(document, revision, text) do
-      {:reply, %{ok: true, revision: updated.revision},
-       assign(socket, document: updated, notice: "Draft saved. Unsaved on disk.")}
+      socket = assign(socket, document: updated, notice: "Draft saved. Unsaved on disk.")
+
+      # Saving with the draft keeps a following tab switch from overtaking the save.
+      socket = if params["save"] == true, do: save(socket, id, updated.revision), else: socket
+      {:reply, %{ok: true, revision: updated.revision}, socket}
     else
       result ->
         code =
@@ -185,31 +188,8 @@ defmodule WorkpaneWeb.EditorPane do
     {:noreply, socket}
   end
 
-  defp do_handle_event("editor-save", %{"tab" => id, "revision" => revision}, socket) do
-    case socket.assigns do
-      %{
-        document: %{tab: %{id: ^id} = tab, revision: ^revision, dirty?: true, conflict?: false},
-        workspace: workspace,
-        ready?: true,
-        saving?: false
-      } ->
-        {:noreply,
-         socket
-         |> assign(saving?: true, notice: "Saving to disk…")
-         |> start_async(:save, fn -> Editor.save(workspace, tab, revision) end)}
-
-      %{document: %{tab: %{id: ^id}, dirty?: false}} ->
-        {:noreply, assign(socket, :notice, "No unsaved changes.")}
-
-      _ ->
-        {:noreply,
-         assign(
-           socket,
-           :notice,
-           "Save requires a current acknowledged draft and a ready workspace."
-         )}
-    end
-  end
+  defp do_handle_event("editor-save", %{"tab" => id, "revision" => revision}, socket),
+    do: {:noreply, save(socket, id, revision)}
 
   defp do_handle_event("compare", _, %{assigns: %{document: %{disk: disk} = document}} = socket)
        when not is_nil(disk) do
@@ -257,7 +237,7 @@ defmodule WorkpaneWeb.EditorPane do
   def handle_async(:open, {:ok, {:ok, document}}, socket) do
     notice =
       draft_notice(document) ||
-        if(socket.assigns.notice == "Saved to disk.", do: "Saved to disk.")
+        if(socket.assigns.notice != "Opening file…", do: socket.assigns.notice)
 
     {:noreply, socket |> assign(document: document, notice: notice) |> load_browser()}
   end
@@ -346,16 +326,32 @@ defmodule WorkpaneWeb.EditorPane do
   def handle_async(:delete, {:ok, {_, {:error, %Error{code: code}}}}, socket),
     do: {:noreply, assign(socket, :notice, message(code))}
 
-  def handle_async(:save, {:ok, {:ok, _}}, socket) do
-    socket = assign(socket, saving?: false, notice: "Saved to disk.")
+  def handle_async(
+        :save,
+        {:ok, {%{id: id}, result}},
+        %{assigns: %{tab: %{id: id} = tab}} = socket
+      ) do
+    socket = assign(socket, :saving?, false)
 
-    if tab = socket.assigns.tab,
-      do: {:noreply, load_tab(socket, tab, "Saved to disk.")},
-      else: {:noreply, socket}
+    case result do
+      {:ok, _} ->
+        {:noreply, load_tab(socket, tab, "Saved to disk.")}
+
+      {:error, %Error{code: code}} ->
+        {:noreply, socket |> assign(:notice, message(code)) |> probe()}
+    end
   end
 
-  def handle_async(:save, {:ok, {:error, %Error{code: code}}}, socket),
-    do: {:noreply, socket |> assign(saving?: false, notice: message(code)) |> probe()}
+  # The saved tab is no longer open, so the current document must stay as it is.
+  def handle_async(:save, {:ok, {tab, result}}, socket) do
+    notice =
+      case result do
+        {:ok, _} -> "Saved #{tab.path} to disk."
+        {:error, %Error{code: code}} -> "#{tab.path} was not saved. #{message(code)}"
+      end
+
+    {:noreply, assign(socket, saving?: false, notice: notice)}
+  end
 
   def handle_async(:rebase, {:ok, {:ok, document}}, socket),
     do:
@@ -765,6 +761,30 @@ defmodule WorkpaneWeb.EditorPane do
     case Sessions.open_tab(socket.assigns.workspace.id, path) do
       {:ok, tab} -> socket |> refresh_tabs() |> load_tab(tab)
       {:error, %Error{code: code}} -> assign(socket, :notice, message(code))
+    end
+  end
+
+  defp save(socket, id, revision) do
+    case socket.assigns do
+      %{
+        document: %{tab: %{id: ^id} = tab, revision: ^revision, dirty?: true, conflict?: false},
+        workspace: workspace,
+        ready?: true,
+        saving?: false
+      } ->
+        socket
+        |> assign(saving?: true, notice: "Saving to disk…")
+        |> start_async(:save, fn -> {tab, Editor.save(workspace, tab, revision)} end)
+
+      %{document: %{tab: %{id: ^id}, dirty?: false}} ->
+        assign(socket, :notice, "No unsaved changes.")
+
+      _ ->
+        assign(
+          socket,
+          :notice,
+          "Save requires a current acknowledged draft and a ready workspace."
+        )
     end
   end
 
