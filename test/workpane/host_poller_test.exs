@@ -165,11 +165,19 @@ defmodule Workpane.HostPollerTest do
     active_status = WorkspaceServer.git_status(active.id)
     assert is_binary(active_status.worktree_tree)
 
-    for ws <- workspaces, ws.id != active.id do
-      bg_status = WorkspaceServer.git_status(ws.id)
-      assert bg_status.unstaged == 1
-      assert bg_status.worktree_tree == nil
-    end
+    # Each workspace was active when registered and may have loaded that way, so poll them again.
+    background = Enum.reject(workspaces, &(&1.id == active.id))
+    Enum.each(background, &WorkspaceServer.refresh(&1.id))
+
+    assert :ok =
+             wait_until(
+               fn ->
+                 Enum.all?(background, &is_nil(WorkspaceServer.git_status(&1.id).worktree_tree))
+               end,
+               5_000
+             )
+
+    for ws <- background, do: assert(WorkspaceServer.git_status(ws.id).unstaged == 1)
 
     # Unchanged background workspace stays quiet (no redundant broadcasts or stale transitions).
     Phoenix.PubSub.subscribe(PubSub, WorkspaceServer.topic())
