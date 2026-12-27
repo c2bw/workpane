@@ -108,12 +108,14 @@ defmodule Workpane.Backend.SlotsTest do
 
     Process.sleep(20)
 
-    # Release all holders; high_waiter must be dispatched before low_waiter
-    Enum.each(high_pids ++ pids, &send(&1, :release))
+    # One free slot goes to high_waiter while low_waiter stays queued behind the headroom
+    [first_holder | other_holders] = high_pids ++ pids
+    send(first_holder, :release)
+    assert_receive {:ran, :high}, 1_000
+    refute_receive {:ran, :low}, 50
 
-    assert_receive {:ran, first}, 1_000
-    assert_receive {:ran, second}, 1_000
-    assert {first, second} == {:high, :low}
+    Enum.each(other_holders, &send(&1, :release))
+    assert_receive {:ran, :low}, 1_000
 
     Enum.each(low_holders ++ high_holders, &Task.await(&1, 3_000))
     assert {:ok, :high_after} = Task.await(high_waiter, 3_000)
