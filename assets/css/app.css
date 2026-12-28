@@ -709,6 +709,22 @@ textarea {
   gap: 4px;
 }
 
+.workspace-list { position: relative; }
+.workspace-list.is-sorting > li { transition: transform 120ms ease; }
+.workspace-list.is-sorting > li.is-dragging {
+  position: relative;
+  z-index: 1;
+  transition: none;
+  background: var(--bg-surface);
+  border-radius: var(--radius-md);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-list.is-sorting > li { transition: none; }
+}
+.workspace-dragging,
+.workspace-dragging * { cursor: grabbing !important; user-select: none; }
+
 .workspace-button {
   position: relative;
   display: flex;

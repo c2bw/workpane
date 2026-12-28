@@ -75,6 +75,55 @@ defmodule WorkpaneWeb.WorkspaceLiveTest do
   end
 
   @tag :tmp_dir
+  test "workspaces are reordered by dropping and by moving", %{conn: conn, host: host, root: root} do
+    [a, b, c] =
+      for name <- ~w(alpha beta gamma) do
+        File.mkdir_p!(Path.join(root, name))
+        {:ok, workspace} = Workspaces.register(host.id, root, name, :folder)
+        workspace.id
+      end
+
+    order = fn -> Enum.map(Workspaces.list(), & &1.id) end
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{a}")
+
+    drop = fn id, before_id ->
+      view
+      |> element("#workspace-list-#{host.id}")
+      |> render_hook("place-workspace", %{
+        "id" => to_string(id),
+        "before" => before_id && to_string(before_id)
+      })
+    end
+
+    drop.(c, a)
+    assert order.() == [c, a, b]
+
+    assert :ok =
+             wait_until(fn ->
+               ~r/id="workspace-item-(\d+)"/
+               |> Regex.scan(render(view), capture: :all_but_first)
+               |> List.flatten() == Enum.map([c, a, b], &to_string/1)
+             end)
+
+    drop.(c, b)
+    assert order.() == [a, c, b]
+    drop.(a, nil)
+    assert order.() == [c, b, a]
+    drop.(b, b)
+    assert order.() == [c, b, a]
+
+    # A target removed in another tab leaves the order alone.
+    assert drop.(a, 999_999) =~ "This workspace is unavailable."
+    assert order.() == [c, b, a]
+
+    view |> element(~s(button[phx-click="up"])) |> render_click()
+    assert order.() == [c, a, b]
+    view |> element(~s(button[phx-click="down"])) |> render_click()
+    view |> element(~s(button[phx-click="down"])) |> render_click()
+    assert order.() == [c, b, a]
+  end
+
+  @tag :tmp_dir
   test "source control reviews, stages, and commits changes", %{
     conn: conn,
     host: host,

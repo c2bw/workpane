@@ -76,6 +76,32 @@ defmodule Workpane.Workspaces do
   end
 
   def move(%Workspace{} = workspace, direction) when direction in [:up, :down] do
+    reorder(workspace, fn siblings ->
+      index = Enum.find_index(siblings, &(&1.id == workspace.id))
+      target = if direction == :up, do: index - 1, else: index + 1
+
+      if target in 0..(length(siblings) - 1),
+        do: {:ok, Enum.slide(siblings, index, target)},
+        else: {:ok, siblings}
+    end)
+  end
+
+  @doc "Places a workspace before a sibling on the same host, or last when `before_id` is nil."
+  def place(%Workspace{id: id} = workspace, before_id) when before_id != id do
+    reorder(workspace, fn siblings ->
+      {[moved], others} = Enum.split_with(siblings, &(&1.id == id))
+
+      case before_id && Enum.find_index(others, &(&1.id == before_id)) do
+        nil when is_nil(before_id) -> {:ok, others ++ [moved]}
+        nil -> Error.result(:not_found)
+        index -> {:ok, List.insert_at(others, index, moved)}
+      end
+    end)
+  end
+
+  def place(%Workspace{} = workspace, _), do: {:ok, workspace}
+
+  defp reorder(workspace, fun) do
     result =
       Repo.transact(fn ->
         siblings =
@@ -85,25 +111,18 @@ defmodule Workpane.Workspaces do
               order_by: [asc: w.position, asc: w.id]
           )
 
-        index = Enum.find_index(siblings, &(&1.id == workspace.id))
-        offset = if direction == :up, do: -1, else: 1
-
-        if index && (index + offset) in 0..(length(siblings) - 1) do
-          neighbor = Enum.at(siblings, index + offset)
-
-          ordered =
-            siblings
-            |> List.replace_at(index + offset, workspace)
-            |> List.replace_at(index, neighbor)
-
-          Enum.with_index(ordered, fn item, position ->
+        with true <- Enum.any?(siblings, &(&1.id == workspace.id)) || Error.result(:not_found),
+             {:ok, ordered} <- fun.(siblings) do
+          ordered
+          |> Enum.with_index()
+          |> Enum.each(fn {item, position} ->
             Repo.update_all(from(w in Workspace, where: w.id == ^item.id),
               set: [position: position]
             )
           end)
-        end
 
-        {:ok, workspace}
+          {:ok, workspace}
+        end
       end)
 
     changed(result)

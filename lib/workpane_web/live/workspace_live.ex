@@ -155,6 +155,18 @@ defmodule WorkpaneWeb.WorkspaceLive do
     end
   end
 
+  def handle_event("place-workspace", %{"id" => id, "before" => before_id}, socket) do
+    before = before_id && workspace_by_id(before_id)
+
+    case workspace_by_id(id) do
+      workspace when is_nil(workspace) or (is_nil(before) and not is_nil(before_id)) ->
+        {:noreply, assign(socket, :notice, "This workspace is unavailable.")}
+
+      workspace ->
+        {:noreply, persist(socket, Workspaces.place(workspace, before && before.id))}
+    end
+  end
+
   def handle_event("rename", %{"_id" => id, "label" => label}, socket) do
     case workspace_by_id(id) do
       nil -> {:noreply, socket}
@@ -558,8 +570,12 @@ defmodule WorkpaneWeb.WorkspaceLive do
                 </div>
                 <span class="host-status-label muted">{HostsLive.status_text(status.state)}</span>
               </div>
-              <ul class="workspace-list">
-                <li :for={workspace <- Enum.filter(@workspaces, &(&1.host_id == host.id))}>
+              <ul class="workspace-list" id={"workspace-list-#{host.id}"} phx-hook="WorkspaceOrder">
+                <li
+                  :for={workspace <- Enum.filter(@workspaces, &(&1.host_id == host.id))}
+                  id={"workspace-item-#{workspace.id}"}
+                  data-workspace-id={workspace.id}
+                >
                   <% snap = @snapshots[workspace.id] || %{} %>
                   <button
                     type="button"

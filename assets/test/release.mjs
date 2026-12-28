@@ -125,6 +125,17 @@ try {
   await settings.getByText("Workspace settings", { exact: true }).click();
   await settings.getByRole("button", { name: "Move up", exact: true }).click();
   await remoteList.getByRole("button").first().getByText("repo with 'quotes' & more", { exact: true }).waitFor();
+  const localItems = page.getByRole("region", { name: "Local", exact: true }).locator(".workspace-list li");
+  for (const dragged of ["local repository", "local notebook"]) {
+    const from = await localItems.filter({ has: page.getByText(dragged, { exact: true }) }).boundingBox();
+    const first = await localItems.first().boundingBox();
+    await page.mouse.move(from.x + 40, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(first.x + 40, first.y + 4, { steps: 8 });
+    await page.mouse.up();
+    await localItems.first().getByText(dragged, { exact: true }).waitFor();
+  }
+  await settings.getByRole("heading", { name: "repo with 'quotes' & more", exact: true }).waitFor();
   await settings.getByRole("button", { name: "Close workspace", exact: true }).click();
   await page.getByText("Select a workspace to open it.").waitFor();
   await remoteList.getByRole("button", { name: /repo with/ }).click();
