@@ -158,6 +158,8 @@ defmodule Workpane.Backend.Command do
   defp executable(:discover_files, []),
     do: {:ok, ["rg", "--no-config", "--files", "--null", "--hidden", "--glob", "!.git"]}
 
+  # The per-file cap stops ripgrep early on huge files. It must stay above the
+  # display limit in Workpane.Files so a capped file is reported as truncated.
   defp executable(:search_text, [query]),
     do:
       {:ok,
@@ -170,7 +172,7 @@ defmodule Workpane.Backend.Command do
          "--glob",
          "!.git",
          "--max-count",
-         "40",
+         "1001",
          "--",
          query,
          "."
