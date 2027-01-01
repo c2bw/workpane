@@ -11,7 +11,7 @@ defmodule Workpane.Backend.SSH do
   @type t :: %__MODULE__{
           connection: pid(),
           endpoint: {String.t(), :inet.port_number()},
-          sftp: Hawser.t()
+          sftp: SShip.t()
         }
 
   @spec connect(Target.t(), pos_integer()) :: Workpane.Backend.result(t())
@@ -53,7 +53,7 @@ defmodule Workpane.Backend.SSH do
 
   # Opens no channel yet. The session ends with the connection.
   defp open_sftp(connection, endpoint) do
-    case Hawser.open(connection) do
+    case SShip.open(connection) do
       {:ok, sftp} ->
         {:ok, %__MODULE__{connection: connection, endpoint: endpoint, sftp: sftp}}
 
@@ -64,7 +64,7 @@ defmodule Workpane.Backend.SSH do
   end
 
   def close(%__MODULE__{connection: connection, sftp: sftp}) do
-    Hawser.close(sftp)
+    SShip.close(sftp)
     :ssh.close(connection)
   end
 

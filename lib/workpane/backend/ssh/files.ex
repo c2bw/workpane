@@ -7,7 +7,7 @@ defmodule Workpane.Backend.SSH.Files do
 
   def stat(host, path) do
     run(host, [], fn timeout, _ ->
-      with {:ok, stat} <- Hawser.lstat(host.sftp, path, timeout: timeout),
+      with {:ok, stat} <- SShip.lstat(host.sftp, path, timeout: timeout),
            do: {:ok, Map.take(stat, [:type, :size, :mode])}
     end)
   end
@@ -16,28 +16,28 @@ defmodule Workpane.Backend.SSH.Files do
   def list_dir(host, path, limit) do
     run(host, [], fn timeout, _ ->
       with {:ok, %{entries: entries}} <-
-             Hawser.list_dir(host.sftp, path, limit: limit + 1, timeout: timeout),
+             SShip.list_dir(host.sftp, path, limit: limit + 1, timeout: timeout),
            do: {:ok, Enum.map(entries, &%{name: &1.name, type: &1.stat.type})}
     end)
   end
 
   def write_temp(host, path, bytes, mode) do
     run(host, [mutation: true], fn timeout, _ ->
-      with :ok <- Hawser.write_file(host.sftp, path, bytes, mode: mode, timeout: timeout),
+      with :ok <- SShip.write_file(host.sftp, path, bytes, mode: mode, timeout: timeout),
            do: {:ok, :written}
     end)
   end
 
   def replace(host, temporary, target) do
     run(host, [mutation: true], fn timeout, _ ->
-      with :ok <- Hawser.rename(host.sftp, temporary, target, timeout: timeout),
+      with :ok <- SShip.rename(host.sftp, temporary, target, timeout: timeout),
            do: {:ok, :replaced}
     end)
   end
 
   def delete(host, target) do
     run(host, [mutation: true], fn timeout, _ ->
-      with :ok <- Hawser.delete(host.sftp, target, timeout: timeout), do: {:ok, :deleted}
+      with :ok <- SShip.delete(host.sftp, target, timeout: timeout), do: {:ok, :deleted}
     end)
   end
 
@@ -47,7 +47,7 @@ defmodule Workpane.Backend.SSH.Files do
   def read_file(host, path, opts \\ []) do
     if Command.absolute?(path) do
       run(host, Keyword.put_new(opts, :output_limit, @file_limit), fn timeout, limit ->
-        Hawser.read_file(host.sftp, path, type: :regular, max_bytes: limit, timeout: timeout)
+        SShip.read_file(host.sftp, path, type: :regular, max_bytes: limit, timeout: timeout)
       end)
     else
       Error.result(:invalid_input)
@@ -56,7 +56,7 @@ defmodule Workpane.Backend.SSH.Files do
 
   defp run(host, opts, fun) do
     Slots.run(host.endpoint, opts, fn _started, deadline, limit ->
-      with {:error, %Hawser.Error{} = error} <- fun.(max(Slots.remaining(deadline), 1), limit),
+      with {:error, %SShip.Error{} = error} <- fun.(max(Slots.remaining(deadline), 1), limit),
            do: map_error(error)
     end)
   end

@@ -55,7 +55,7 @@ defmodule Workpane.MixProject do
       {:bandit, "~> 1.5"},
       # Switch to the published version before merging: the Docker build cannot see
       # this folder.
-      {:hawser, path: "../hawser"}
+      {:sship, path: "../sship"}
     ]
   end
 
