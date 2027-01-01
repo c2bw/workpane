@@ -165,6 +165,72 @@ defmodule WorkpaneWeb.WorkspaceLiveTest do
   end
 
   @tag :tmp_dir
+  test "a git result only shows in the workspace that produced it", %{
+    conn: conn,
+    host: host,
+    root: root
+  } do
+    {view, ws_a, ws_b, _dir_a} = open_two_repos(conn, host, root)
+
+    view
+    |> element(~s(button[phx-click="mutate-file"][phx-value-path="notes.txt"]))
+    |> render_click()
+
+    assert :ok = wait_until(fn -> has_element?(view, "#git-result", "Stage completed.") end)
+
+    select_workspace(view, ws_b)
+    refute has_element?(view, "#git-result")
+    assert has_element?(view, ".empty-stage", "Select a file to inspect its diff")
+
+    select_workspace(view, ws_a)
+    assert has_element?(view, "#git-result", "Stage completed.")
+  end
+
+  @tag :tmp_dir
+  test "a git operation finishing after a switch reports to its own workspace", %{
+    conn: conn,
+    host: host,
+    root: root
+  } do
+    {view, ws_a, ws_b, dir_a} = open_two_repos(conn, host, root)
+    {_, 0} = System.cmd("git", ["-C", dir_a, "add", "notes.txt"])
+    release = Path.join(root, "release")
+    hook = Path.join(dir_a, ".git/hooks/pre-commit")
+    File.mkdir_p!(Path.dirname(hook))
+
+    # Hold the commit open until the test has switched away, then reject it.
+    File.write!(hook, """
+    #!/bin/sh
+    i=0
+    while [ ! -e "#{release}" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+    echo "rejected by alpha hook" >&2
+    exit 1
+    """)
+
+    File.chmod!(hook, 0o755)
+    view |> element(~s(button[phx-click="refresh-workspace"])) |> render_click()
+
+    assert :ok =
+             wait_until(fn ->
+               has_element?(view, ~s(button[phx-value-path="notes.txt"][phx-value-side="staged"])) and
+                 has_element?(view, ".status-pill", "Ready")
+             end)
+
+    view |> form("#commit-form", %{"message" => "Update notes"}) |> render_submit()
+    assert has_element?(view, ".review-stage .banner", ~r/^\s*Commit in progress…\s*$/)
+
+    select_workspace(view, ws_b)
+    assert has_element?(view, ".review-stage .banner", "Commit in progress in alpha…")
+
+    File.write!(release, "")
+    assert :ok = wait_until(fn -> not has_element?(view, ".review-stage .banner") end)
+    refute has_element?(view, "#git-result")
+
+    select_workspace(view, ws_a)
+    assert has_element?(view, "#git-result", "rejected by alpha hook")
+  end
+
+  @tag :tmp_dir
   test "editor opens files, handles clean save gracefully, saves drafts, and enforces session revocation",
        %{conn: conn, host: host, root: root} do
     dir = Path.join(root, "folder-edit")
@@ -254,6 +320,32 @@ defmodule WorkpaneWeb.WorkspaceLiveTest do
       refute updated.assigns.saving?
       assert updated.assigns.notice =~ "a.txt"
     end
+  end
+
+  defp open_two_repos(conn, host, root) do
+    [ws_a, ws_b] =
+      for name <- ~w(alpha beta) do
+        init_repo(Path.join(root, name))
+        {:ok, workspace} = Workspaces.register(host.id, root, name, :auto)
+        workspace
+      end
+
+    dir_a = Path.join(root, "alpha")
+    File.write!(Path.join(dir_a, "notes.txt"), "updated line\n")
+    {:ok, view, _html} = live(conn, ~p"/workspaces/#{ws_a.id}")
+
+    assert :ok =
+             wait_until(fn ->
+               html = render(view)
+               html =~ "notes.txt" and html =~ "Ready"
+             end)
+
+    {view, ws_a, ws_b, dir_a}
+  end
+
+  defp select_workspace(view, workspace) do
+    view |> element("#workspace-#{workspace.id}") |> render_click()
+    assert_patch(view, ~p"/workspaces/#{workspace.id}")
   end
 
   defp open_file(view, path) do

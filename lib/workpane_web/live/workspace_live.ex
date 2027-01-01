@@ -380,27 +380,38 @@ defmodule WorkpaneWeb.WorkspaceLive do
     socket =
       assign(socket,
         mutation: nil,
-        git_result: %{message: mutation_title(operation) <> " completed.", detail: output}
+        git_result: %{
+          workspace_id: id,
+          message: mutation_title(operation) <> " completed.",
+          detail: output
+        }
       )
 
     {:noreply, reload_history(socket, id)}
   end
 
   def handle_async(:mutation, {:ok, {:error, %Error{} = error}}, socket) do
+    {_, id, _} = socket.assigns.mutation
     message = mutation_result_message(error, socket.assigns.mutation)
 
     {:noreply,
      assign(socket,
        mutation: nil,
-       git_result: %{message: message, detail: error.detail}
+       git_result: %{workspace_id: id, message: message, detail: error.detail}
      )}
   end
 
   def handle_async(:mutation, _, socket) do
+    {_, id, _} = socket.assigns.mutation
+
     {:noreply,
      assign(socket,
        mutation: nil,
-       git_result: %{message: "Git operation outcome could not be confirmed.", detail: nil}
+       git_result: %{
+         workspace_id: id,
+         message: "Git operation outcome could not be confirmed.",
+         detail: nil
+       }
      )}
   end
 
@@ -871,13 +882,14 @@ defmodule WorkpaneWeb.WorkspaceLive do
                 git_flow_status={@git_flow_status}
                 git_flow_form={@git_flow_form}
               />
+              <% git_result = result_for(@git_result, @active) %>
               <div class="review-stage">
                 <p :if={@mutation} role="status" class="banner banner-info">
-                  {mutation_title(elem(@mutation, 0))} in progress…
+                  {mutation_progress(@mutation, @active, @workspaces)}
                 </p>
-                <div :if={@git_result} role="status" id="git-result" class="panel git-result-card">
-                  <p>{@git_result.message}</p>
-                  <pre :if={is_binary(@git_result.detail) and @git_result.detail != ""}>{@git_result.detail}</pre>
+                <div :if={git_result} role="status" id="git-result" class="panel git-result-card">
+                  <p>{git_result.message}</p>
+                  <pre :if={is_binary(git_result.detail) and git_result.detail != ""}>{git_result.detail}</pre>
                 </div>
                 <SourceControl.history
                   :if={@history}
@@ -890,7 +902,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
                   mode={@diff_mode}
                   stale?={@snapshots[@active.id][:state] != :ready}
                 />
-                <div :if={!@review && !@history && !@git_result} class="panel empty-stage">
+                <div :if={!@review && !@history && !git_result} class="panel empty-stage">
                   <div class="empty-stage-inner">
                     <.icon name="branch" class="empty-icon" />
                     <h3>Select a file to inspect its diff</h3>
@@ -1024,6 +1036,7 @@ defmodule WorkpaneWeb.WorkspaceLive do
       |> start_async(:mutation, fn -> Workspaces.mutate(workspace, request, git) end)
     else
       assign(socket, :git_result, %{
+        workspace_id: workspace.id,
         message: "Refresh the workspace before making changes.",
         detail: nil
       })
@@ -1031,6 +1044,22 @@ defmodule WorkpaneWeb.WorkspaceLive do
   end
 
   defp mutate(socket, _), do: socket
+
+  defp result_for(%{workspace_id: id} = result, %{id: id}), do: result
+  defp result_for(_, _), do: nil
+
+  defp mutation_progress({operation, id, _}, %{id: id}, _workspaces),
+    do: mutation_title(operation) <> " in progress…"
+
+  defp mutation_progress({operation, id, _}, _active, workspaces) do
+    label =
+      case Enum.find(workspaces, &(&1.id == id)) do
+        nil -> "another workspace"
+        workspace -> workspace.label
+      end
+
+    "#{mutation_title(operation)} in progress in #{label}…"
+  end
 
   defp mutation_title(:stage), do: "Stage"
   defp mutation_title(:unstage), do: "Unstage"
