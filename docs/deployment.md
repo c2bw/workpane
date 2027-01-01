@@ -1,6 +1,6 @@
 # Deployment
 
-Start with the [Docker Compose quickstart](../README.md#run-with-docker-compose). Keep Workpane on a private network and register trusted projects. Git runs under the container UID for local projects and under the SSH account for remote ones. Repository configuration, hooks, and helpers can run with that account's permissions.
+Start with the [Docker Compose quickstart](../README.md#quickstart-with-docker-compose). Keep Workpane on a private network and register trusted projects. Git runs under the container UID for local projects and under the SSH account for remote ones. Repository configuration, hooks, and helpers can run with that account's permissions.
 
 ## Connect project hosts
 

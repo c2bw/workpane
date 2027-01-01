@@ -4,29 +4,52 @@ Workpane is a self-hosted Git workbench and text editor for Linux development ho
 
 ![Workpane showing Git status and a side-by-side diff](docs/screenshots/git-review.png)
 
-## Run with Docker Compose
+## Quickstart with Docker Compose
 
-Install Docker Engine and Docker Compose v2.24 or newer. From a checkout, pull the published image:
+You need Git, Docker Engine, and Docker Compose v2.24 or newer.
 
-```sh
-docker compose pull workpane
-```
+1. Get the Compose file and pull the published image:
 
-The default image is `ghcr.io/c2bw/workpane:latest`. Set `WORKPANE_VERSION` to a published tag to pin a release. To run from source, build the image before bootstrapping:
+   ```sh
+   git clone https://github.com/c2bw/workpane.git
+   cd workpane
+   docker compose pull workpane
+   ```
+
+2. To work on projects from this machine, create `compose.override.yaml` and replace `/absolute/path/to/projects` with your projects folder. Skip this step if you only connect over SSH.
+
+   ```yaml
+   services:
+     workpane:
+       environment:
+         LOCAL_ROOTS: /projects
+       volumes:
+         - /absolute/path/to/projects:/projects
+   ```
+
+   The container runs as UID/GID `1000:1000`, which needs read and write access to that folder. See [local folder setup](docs/deployment.md#connect-project-hosts) for other accounts.
+
+3. Choose an administrator password of at least 16 characters, then start Workpane:
+
+   ```sh
+   ./scripts/bootstrap
+   docker compose up -d --wait
+   ```
+
+4. Open [http://localhost:4000](http://localhost:4000), sign in with that password, and [open a project](#open-a-project).
+
+Bootstrap writes credentials to `.env`. Keep that file private and retain it across upgrades. To pin a release, set `WORKPANE_VERSION` to a published tag in your environment before pulling, then add it to `.env` after bootstrapping.
+
+### Build the image from source
+
+Instead of pulling in step 1, build the image from the checkout:
 
 ```sh
 docker build -t workpane:local .
 export WORKPANE_IMAGE=workpane:local
 ```
 
-Then run:
-
-```sh
-./scripts/bootstrap
-docker compose up -d --wait
-```
-
-Open [http://localhost:4000](http://localhost:4000) and sign in with the administrator password you chose during bootstrap. Keep the generated `.env` file private and retain it across upgrades. If you built from source, keep `WORKPANE_IMAGE=workpane:local` in your environment or add it to the generated `.env` for subsequent Compose commands.
+Continue with step 2. After bootstrapping, add `WORKPANE_IMAGE=workpane:local` to `.env` so later Compose commands use your build.
 
 ## Open a project
 
