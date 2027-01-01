@@ -293,6 +293,69 @@ defmodule Workpane.SSHTransportTest do
     assert %{name: "outside fixture", type: :symlink} in listing.entries
   end
 
+  test "file operations share one SFTP channel", %{target: target} do
+    assert {:ok, host} = SSH.connect(target)
+    on_exit(fn -> SSH.close(host) end)
+    path = @root <> "/editor.txt"
+
+    assert {:ok, _} = Files.read_file(host, path)
+    assert [channel] = channels(host)
+
+    1..3
+    |> Enum.map(fn _ -> Task.async(fn -> Files.read_file(host, path) end) end)
+    |> Task.await_many()
+    |> Enum.each(&assert({:ok, _} = &1))
+
+    assert {:ok, %{type: :regular}} = Files.stat(host, path)
+    assert [^channel] = channels(host)
+
+    assert :ok = SSH.close(host)
+    refute Process.alive?(host.sftp)
+  end
+
+  test "reads refuse symlinks, directories and files over 2 MiB", %{target: target} do
+    assert {:ok, host} = SSH.connect(target)
+    on_exit(fn -> SSH.close(host) end)
+    link = "/home/workpane/read-link"
+    large = "/home/workpane/read-large"
+    on_exit(fn -> docker(["exec", container(), "rm", "-f", link, large]) end)
+    docker(["exec", "-u", "workpane", container(), "ln", "-s", @root <> "/editor.txt", link])
+
+    size = 2 * 1024 * 1024
+    truncate = &docker(["exec", "-u", "workpane", container(), "truncate", "-s", "#{&1}", large])
+    truncate.(size)
+    assert {:ok, bytes} = Files.read_file(host, large)
+    assert bytes == :binary.copy(<<0>>, size)
+    truncate.(size + 1)
+    assert {:error, %Error{code: :too_large}} = Files.read_file(host, large)
+
+    assert {:error, %Error{code: :unsupported}} = Files.read_file(host, link)
+    assert {:error, %Error{code: :unsupported}} = Files.read_file(host, @root)
+    assert {:error, %Error{code: :not_found}} = Files.read_file(host, link <> "-missing")
+  end
+
+  test "a temporary write that loses its reply has an unknown outcome", %{target: target} do
+    assert {:ok, host} = SSH.connect(target)
+    on_exit(fn -> SSH.close(host) end)
+    path = "/home/workpane/unanswered"
+    on_exit(fn -> docker(["exec", container(), "rm", "-f", path]) end)
+    # Opens the channel first, so that the write itself is what goes unanswered.
+    assert {:ok, %{type: :directory}} = Files.stat(host, @root)
+
+    docker(["pause", container()])
+
+    try do
+      write = Task.async(fn -> Files.write_temp(host, path, "draft", 0o600) end)
+      Process.sleep(300)
+      :ssh.close(host.connection)
+      assert {:error, %Error{code: :outcome_unknown}} = Task.await(write)
+    after
+      docker(["unpause", container()])
+    end
+
+    assert {:error, %Error{code: :disconnected}} = Files.stat(host, @root)
+  end
+
   test "a single SSH endpoint has four operation slots", %{target: target} do
     assert {:ok, host} = SSH.connect(target)
     on_exit(fn -> SSH.close(host) end)
@@ -352,6 +415,11 @@ defmodule Workpane.SSHTransportTest do
     assert {:error, %Error{code: :host_key_changed}} = SSH.connect(target)
     assert {:ok, host} = SSH.connect(%{target | trusted_key: actual})
     assert :ok = SSH.close(host)
+  end
+
+  defp channels(host) do
+    for channel <- :ssh.connection_info(host.connection, [:channels])[:channels],
+        do: channel[:local_id]
   end
 
   defp container, do: System.fetch_env!("WORKPANE_TEST_SSH_CONTAINER")

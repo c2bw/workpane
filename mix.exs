@@ -52,7 +52,10 @@ defmodule Workpane.MixProject do
       {:jason, "~> 1.2"},
       {:argon2_elixir, "~> 4.1"},
       {:erlexec, "~> 2.5"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      # Switch to the published version before merging: the Docker build cannot see
+      # this folder.
+      {:hawser, path: "../hawser"}
     ]
   end
 

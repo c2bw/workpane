@@ -5,9 +5,14 @@ defmodule Workpane.Backend.SSH do
   alias Workpane.Backend.{Command, Error, Output, Slots}
   alias Workpane.Backend.SSH.{KeyCallback, Target}
 
-  @enforce_keys [:connection, :endpoint]
+  @enforce_keys [:connection, :endpoint, :sftp]
   defstruct @enforce_keys
-  @type t :: %__MODULE__{connection: pid(), endpoint: {String.t(), :inet.port_number()}}
+
+  @type t :: %__MODULE__{
+          connection: pid(),
+          endpoint: {String.t(), :inet.port_number()},
+          sftp: Hawser.t()
+        }
 
   @spec connect(Target.t(), pos_integer()) :: Workpane.Backend.result(t())
   def connect(%Target{} = target, timeout \\ 5_000) when timeout in 1..30_000 do
@@ -36,7 +41,7 @@ defmodule Workpane.Backend.SSH do
 
       case :ssh.connect(String.to_charlist(target.host), target.port, options, timeout) do
         {:ok, connection} ->
-          {:ok, %__MODULE__{connection: connection, endpoint: {target.host, target.port}}}
+          open_sftp(connection, {target.host, target.port})
 
         {:error, reason} ->
           connect_error(ref, target.trusted_key, reason)
@@ -46,7 +51,22 @@ defmodule Workpane.Backend.SSH do
     end
   end
 
-  def close(%__MODULE__{connection: connection}), do: :ssh.close(connection)
+  # Opens no channel yet. The session ends with the connection.
+  defp open_sftp(connection, endpoint) do
+    case Hawser.open(connection) do
+      {:ok, sftp} ->
+        {:ok, %__MODULE__{connection: connection, endpoint: endpoint, sftp: sftp}}
+
+      {:error, _} ->
+        :ssh.close(connection)
+        Error.result(:disconnected)
+    end
+  end
+
+  def close(%__MODULE__{connection: connection, sftp: sftp}) do
+    Hawser.close(sftp)
+    :ssh.close(connection)
+  end
 
   @impl true
   def run(%__MODULE__{} = host, cwd, operation, args, opts \\ []) do
