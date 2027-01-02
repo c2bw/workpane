@@ -310,7 +310,20 @@ defmodule Workpane.SSHTransportTest do
     assert [^channel] = channels(host)
 
     assert :ok = SSH.close(host)
-    refute Process.alive?(host.sftp)
+    assert {:error, %SShip.Error{reason: :closed}} = SShip.stat(host.sftp, path)
+  end
+
+  test "large directories are truncated", %{target: target} do
+    assert {:ok, host} = SSH.connect(target)
+    on_exit(fn -> SSH.close(host) end)
+    large = "/home/workpane/large-directory"
+    on_exit(fn -> docker(["exec", container(), "rm", "-rf", large]) end)
+    script = "mkdir #{large} && cd #{large} && seq 10001 | xargs touch"
+    docker(["exec", "-u", "workpane", container(), "sh", "-c", script])
+
+    assert {:ok, listing} = Workpane.Files.list_dir(host, large)
+    assert length(listing.entries) == 1_000
+    assert listing.truncated?
   end
 
   test "reads refuse symlinks, directories and files over 2 MiB", %{target: target} do

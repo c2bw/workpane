@@ -4,6 +4,8 @@ defmodule Workpane.Backend.SSH.Files do
   alias Workpane.Backend.{Command, Error, Slots, SSH}
 
   @file_limit 2 * 1024 * 1024
+  # SShip reads a whole directory before it returns, so this bounds its memory.
+  @max_entries 100_000
 
   def stat(host, path) do
     run(host, [], fn timeout, _ ->
@@ -15,15 +17,16 @@ defmodule Workpane.Backend.SSH.Files do
   @doc "Returns up to one entry more than `limit`, so the caller can tell there are more."
   def list_dir(host, path, limit) do
     run(host, [], fn timeout, _ ->
-      with {:ok, %{entries: entries}} <-
-             SShip.list_dir(host.sftp, path, limit: limit + 1, timeout: timeout),
-           do: {:ok, Enum.map(entries, &%{name: &1.name, type: &1.stat.type})}
+      with {:ok, entries} <-
+             SShip.list_dir(host.sftp, path, max_entries: @max_entries, max_time: timeout) do
+        {:ok, entries |> Enum.take(limit + 1) |> Enum.map(&%{name: &1.name, type: &1.stat.type})}
+      end
     end)
   end
 
   def write_temp(host, path, bytes, mode) do
     run(host, [mutation: true], fn timeout, _ ->
-      with :ok <- SShip.write_file(host.sftp, path, bytes, mode: mode, timeout: timeout),
+      with :ok <- SShip.write_file(host.sftp, path, bytes, mode: mode, max_time: timeout),
            do: {:ok, :written}
     end)
   end
@@ -47,7 +50,7 @@ defmodule Workpane.Backend.SSH.Files do
   def read_file(host, path, opts \\ []) do
     if Command.absolute?(path) do
       run(host, Keyword.put_new(opts, :output_limit, @file_limit), fn timeout, limit ->
-        SShip.read_file(host.sftp, path, type: :regular, max_bytes: limit, timeout: timeout)
+        SShip.read_file(host.sftp, path, type: :regular, max_bytes: limit, max_time: timeout)
       end)
     else
       Error.result(:invalid_input)
@@ -62,6 +65,8 @@ defmodule Workpane.Backend.SSH.Files do
   end
 
   defp map_error(%{outcome: :unknown}), do: Error.result(:outcome_unknown)
+
+  defp map_error(%{reason: :closed}), do: Error.result(:disconnected)
 
   defp map_error(%{reason: reason})
        when reason in [
